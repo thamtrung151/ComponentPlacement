@@ -151,8 +151,14 @@ export interface ComponentSpec {
   sotVariant?: SotVariant;
   /** Outward facing edge in mesh-local frame (for edge connectors, side switches, tabs). */
   frontEdge?: BoardEdge;
-  /** Tab side in mesh-local frame (for PowerPAK / PDFN / TO-252 / SOT-223). */
+  /** Tab or fewer-pin side in mesh-local frame (for PowerPAK / PDFN / TO-252 / SOT-223 / SOT-89 / SOT-23). */
   tabEdge?: BoardEdge;
+  /** Antenna overhang edge in mesh-local frame for RF modules (ESP32-S3-MINI / ESP32-WROOM). */
+  antennaEdge?: BoardEdge;
+  /** Diode cathode end along canonical X axis (-1 = -X end, +1 = +X end). */
+  cathodeSign?: 1 | -1;
+  /** Local forward offset (mm) for edge-aligned USB receptacles (negative = toward -Y edge) or RF modules (positive = toward +Y antenna). */
+  edgeShift?: number;
   /** Optional diameter (for cylindrical caps, buzzers, LEDs, radial inductors, coin cells). */
   diameter?: number;
   /** Has exposed thermal center pad. */
@@ -470,6 +476,156 @@ function resolveConnectorFrontEdge(
   return 'bottom';
 }
 
+function computeUsbEdgeShift(
+  depth: number,
+  overhang: number,
+  padMetrics?: PadGeometryMetrics
+): number {
+  if (!padMetrics || !padMetrics.localBoardEdge || padMetrics.nearestBoardEdgeDist > 6.8) {
+    return 0;
+  }
+  // Canonical horizontal USB shell spans [-depth/2, +depth/2] along Y with open mouth at -Y.
+  // Shift along -Y so front lip sits ~overhang mm proud of the PCB edge and clears rear SMD parts.
+  const targetFrontY = -(padMetrics.nearestBoardEdgeDist + overhang);
+  const shift = targetFrontY + depth * 0.5;
+  return Math.max(-3.2, Math.min(0.6, shift));
+}
+
+function computeRfAntennaShift(
+  mL: number,
+  antennaEdge: BoardEdge,
+  side: BoardSide,
+  padMetrics?: PadGeometryMetrics
+): number {
+  if (!padMetrics || padMetrics.padCount < 10) return 0;
+  const antPivot = flipEdgeForBottom(antennaEdge, side) ?? antennaEdge;
+  const pb = padMetrics.padBounds;
+  let bodyCenter = 0;
+  if (antPivot === 'top') bodyCenter = pb.minY + mL * 0.5;
+  else if (antPivot === 'bottom') bodyCenter = -pb.maxY + mL * 0.5;
+  else if (antPivot === 'right') bodyCenter = pb.minX + mL * 0.5;
+  else bodyCenter = -pb.maxX + mL * 0.5;
+  return Math.max(-3.2, Math.min(3.2, bodyCenter));
+}
+
+function resolveAsymmetricTabEdge(
+  item: ComponentItem,
+  leadAxisFallback: 'X' | 'Y',
+  padMetrics?: PadGeometryMetrics
+): { tabEdge: BoardEdge; leadAxis: 'X' | 'Y'; detected: boolean } {
+  const detectedEdge = flipEdgeForBottom(
+    padMetrics?.asymmetricTabSide ?? padMetrics?.fewPinSide ?? null,
+    item.side
+  );
+  if (detectedEdge) {
+    return {
+      tabEdge: detectedEdge,
+      leadAxis: detectedEdge === 'left' || detectedEdge === 'right' ? 'X' : 'Y',
+      detected: true,
+    };
+  }
+
+  // Fallback 1: Pad1 is always on the multi-pin side, strictly opposite the tab/few-pin side
+  if (item.pad1X !== undefined && item.pad1Y !== undefined) {
+    const dx = item.pad1X - item.x;
+    const dy = item.pad1Y - item.y;
+    const rad = (-item.rotation * Math.PI) / 180;
+    const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const lyRaw = dx * Math.sin(rad) + dy * Math.cos(rad);
+    const ly = item.side === 'B' ? -lyRaw : lyRaw;
+    if (leadAxisFallback === 'X' && Math.abs(lx) > 0.15) {
+      return { tabEdge: lx < 0 ? 'right' : 'left', leadAxis: 'X', detected: false };
+    }
+    if (leadAxisFallback === 'Y' && Math.abs(ly) > 0.15) {
+      return { tabEdge: ly < 0 ? 'top' : 'bottom', leadAxis: 'Y', detected: false };
+    }
+  }
+
+  // Fallback 2: EasyEDA / LCSC Pin-1 corner suffix (-BL / -BR / -TL / -TR)
+  const fp = item.footprint.toUpperCase();
+  const bottomFlip = (e: BoardEdge): BoardEdge => flipEdgeForBottom(e, item.side) ?? e;
+  if (/(?:^|[-_])(BR|TR)(?:$|[-_])/i.test(fp) && leadAxisFallback === 'X') {
+    return { tabEdge: 'left', leadAxis: 'X', detected: false };
+  }
+  if (/(?:^|[-_])(BL|TL)(?:$|[-_])/i.test(fp) && leadAxisFallback === 'X') {
+    return { tabEdge: 'right', leadAxis: 'X', detected: false };
+  }
+  if (/(?:^|[-_])(TL|TR)(?:$|[-_])/i.test(fp) && leadAxisFallback === 'Y') {
+    return { tabEdge: bottomFlip('bottom'), leadAxis: 'Y', detected: false };
+  }
+  if (/(?:^|[-_])(BL|BR)(?:$|[-_])/i.test(fp) && leadAxisFallback === 'Y') {
+    return { tabEdge: bottomFlip('top'), leadAxis: 'Y', detected: false };
+  }
+
+  return {
+    tabEdge: leadAxisFallback === 'X' ? 'right' : 'top',
+    leadAxis: leadAxisFallback,
+    detected: false,
+  };
+}
+
+function resolveDiodeOrientation(
+  item: ComponentItem,
+  l: number,
+  w: number,
+  padMetrics?: PadGeometryMetrics
+): { length: number; width: number; leadAxis: 'X' | 'Y'; cathodeSign: 1 | -1 } {
+  const isVertical =
+    Boolean(
+      padMetrics &&
+        padMetrics.confidence >= 0.4 &&
+        padMetrics.padSpanX > 0.3 &&
+        padMetrics.padSpanY > padMetrics.padSpanX * 1.18
+    );
+  const leadAxis: 'X' | 'Y' = isVertical ? 'Y' : 'X';
+  const length = isVertical ? w : l;
+  const width = isVertical ? l : w;
+
+  // Priority 1: CPL Pad 1 coordinates (Pin 1 = Cathode across IPC-7351 / KiCad / EasyEDA / Altium)
+  if (item.pad1X !== undefined && item.pad1Y !== undefined) {
+    const dx = item.pad1X - item.x;
+    const dy = item.pad1Y - item.y;
+    const rad = (-item.rotation * Math.PI) / 180;
+    const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const lyRaw = dx * Math.sin(rad) + dy * Math.cos(rad);
+    const ly = item.side === 'B' ? -lyRaw : lyRaw;
+    if (leadAxis === 'X' && Math.abs(lx) > 0.15) {
+      return { length, width, leadAxis, cathodeSign: lx >= 0 ? 1 : -1 };
+    }
+    if (leadAxis === 'Y' && Math.abs(ly) > 0.15) {
+      return { length, width, leadAxis, cathodeSign: ly >= 0 ? 1 : -1 };
+    }
+  }
+
+  // Priority 2: Explicit EasyEDA / LCSC polarity suffix (-RD = Right Cathode +X, -LD = Left Cathode -X)
+  const fp = item.footprint.toUpperCase();
+  if (/(?:^|[-_])RD(?:$|[-_])/i.test(fp)) {
+    return { length, width, leadAxis, cathodeSign: 1 };
+  }
+  if (/(?:^|[-_])LD(?:$|[-_])/i.test(fp)) {
+    return { length, width, leadAxis, cathodeSign: -1 };
+  }
+  if (leadAxis === 'Y' && /(?:^|[-_])TD(?:$|[-_])/i.test(fp)) {
+    return { length, width, leadAxis, cathodeSign: item.side === 'B' ? -1 : 1 };
+  }
+  if (leadAxis === 'Y' && /(?:^|[-_])BD(?:$|[-_])/i.test(fp)) {
+    return { length, width, leadAxis, cathodeSign: item.side === 'B' ? 1 : -1 };
+  }
+
+  // Priority 3: Gerber silkscreen perpendicular cathode bar weight
+  if (padMetrics) {
+    if (leadAxis === 'X' && padMetrics.silkBiasX !== 0) {
+      return { length, width, leadAxis, cathodeSign: padMetrics.silkBiasX };
+    }
+    if (leadAxis === 'Y' && padMetrics.silkBiasY !== 0) {
+      const sy = item.side === 'B' ? (-padMetrics.silkBiasY as 1 | -1) : padMetrics.silkBiasY;
+      return { length, width, leadAxis, cathodeSign: sy };
+    }
+  }
+
+  return { length, width, leadAxis, cathodeSign: -1 };
+}
+
 function isZeroBodyComponent(item: ComponentItem): boolean {
   const fp = item.footprint.toUpperCase();
   const des = item.designator.toUpperCase();
@@ -688,12 +844,14 @@ export function resolveComponentSpec(
     };
   }
 
-  // Tactile Push Buttons (guard against SWD headers & semiconductors)
+  // Tactile Push Buttons (guard against SWD headers, relays, and semiconductors)
   const isTactSwitch =
-    /(?:^|[^A-Z0-9])(SW[-_ ]?PUSH|SW[-_ ]?TACT|SW[-_ ]?SPST|KEY[-_ ]?(?:SMD|TH|SMT)|TS[-_ ]?1\d{3}[A-Z0-9-]*|K2[-_ ]?1\d{3}[A-Z0-9-]*|PTS810|PTS645|PTS526|B3U[-_ ]?1000|B3F|TL3305|SKRP|TACT(?:ILE)?)(?=$|[^A-Z0-9])/i.test(
+    /(?:^|[^A-Z0-9])(SW[-_ ]?(?:PUSH|TACT|SPST|SMD|TH|SMT|4P|2P)|KEY[-_ ]?(?:SMD|TH|SMT)|TS[-_ ]?1\d{3}[A-Z0-9-]*|K2[-_ ]?1\d{3}[A-Z0-9-]*|PTS810|PTS645|PTS526|B3U[-_ ]?1000|B3F|TL3305|SKRP|TACT(?:ILE)?)(?=$|[^A-Z0-9])/i.test(
       hay
     ) ||
-    (/^(SW|KEY|BTN|PB)\d+/.test(des) && !/SWD|HDR|CONN|JST|DIP|SLIDE|TOGGLE|ENC|EC11|EC12/i.test(fp));
+    (/^(?:SW|KEY|BTN|PB|K)\d+$|^(?:RST|RESET|BOOT)\d*$/i.test(des) &&
+      item.pins <= 6 &&
+      !/SWD|HDR|CONN|JST|DIP|SLIDE|TOGGLE|ENC|EC11|EC12|RELAY|RLY|SOT|QFN|SOIC/i.test(fp + ' ' + val));
 
   if (isTactSwitch) {
     // Rotary encoder fallback if a SW* has huge ~11-13mm pad span and >= 5 holes (like SW4 EC11!)
@@ -769,6 +927,7 @@ export function resolveComponentSpec(
       width: sideways ? 8.94 : 7.35,
       height: 3.22,
       frontEdge,
+      edgeShift: computeUsbEdgeShift(7.35, 0.85, padMetrics),
       compactLabel: 'USB-C',
       polarized: false,
     };
@@ -782,6 +941,7 @@ export function resolveComponentSpec(
       width: sideways ? 7.5 : 5.0,
       height: 2.6,
       frontEdge,
+      edgeShift: computeUsbEdgeShift(5.0, 0.7, padMetrics),
       compactLabel: 'Micro-USB',
       polarized: false,
     };
@@ -795,6 +955,7 @@ export function resolveComponentSpec(
       width: sideways ? 7.7 : 9.2,
       height: 3.9,
       frontEdge,
+      edgeShift: computeUsbEdgeShift(9.2, 0.8, padMetrics),
       compactLabel: 'Mini-USB',
       polarized: false,
     };
@@ -976,11 +1137,17 @@ export function resolveComponentSpec(
     }
   }
 
-  // 4e. RF Coax (U.FL / IPEX, SMA Edge, SMA Vertical)
+  // 4e. RF Coax (U.FL / IPEX, SMA Edge, SMA Vertical — NEVER capture D* SMA/DO-214AC diodes!)
+  const isDiodePart =
+    /^D\d+/i.test(des) ||
+    /(?:DIODE|SCHOTTKY|TVS|ZENER|RECTIFIER|SS\d{2}|SMAJ|SMBJ|US1M|B5819|1N58|M7\b|S1M\b)/i.test(val);
   if (/(?:U\.?FL|\bIPEX\b|\bIPX\b|MHF\d?|W\.?FL)/i.test(hay)) {
     return { style: 'ufl', length: 3.0, width: 3.0, height: 1.25, compactLabel: 'U.FL', polarized: false };
   }
-  if (/SMA[-_ ]?(?:EDGE|END[-_ ]?LAUNCH|PCB[-_ ]?EDGE|SIDE|RA|KE|KH|J[-_ ]?P[-_ ]?H)/i.test(hay)) {
+  if (
+    !isDiodePart &&
+    /SMA[-_ ]?(?:EDGE|END[-_ ]?LAUNCH|PCB[-_ ]?EDGE|SIDE|RA|KE|KH|J[-_ ]?P[-_ ]?H)/i.test(hay)
+  ) {
     const frontEdge = resolveConnectorFrontEdge(item, padMetrics);
     const sideways = frontEdge === 'left' || frontEdge === 'right';
     return {
@@ -993,7 +1160,13 @@ export function resolveComponentSpec(
       polarized: false,
     };
   }
-  if (/(?:CONN[-_ ]?(?:TH|SMD)[-_ ]?SMA|SMA[-_ ]?[JK](?:[-_ ]|$)|SMA[-_ ]?(?:VERT|TH|STR|COAX|RF)|COAX.*SMA|\bSMA_)/i.test(hay)) {
+  if (
+    !isDiodePart &&
+    (/(?:CONN[-_ ]?(?:TH|SMD)[-_ ]?SMA|SMA[-_ ]?[JK](?:[-_ ]|$)|SMA[-_ ]?(?:VERT|TH|STR|COAX|RF|ANT|JACK|PLUG)|COAX.*SMA|RF[-_ ]?SMA)/i.test(
+      hay
+    ) ||
+      (/^(?:J|CN|P|RF|ANT)\d+/i.test(des) && /(?:^|[^A-Z0-9])SMA(?=$|[^A-Z0-9])/i.test(fp)))
+  ) {
     return { style: 'sma_v', length: 6.35, width: 6.35, height: 9.5, compactLabel: 'SMA', polarized: false };
   }
 
@@ -1124,11 +1297,11 @@ export function resolveComponentSpec(
   // 5. BUZZERS
   // =========================================================================
   if (
-    /(?:^|[^A-Z0-9])(BUZZER|BEEPER|PIEZO|SPEAKER|SPK)(?=$|[^A-Z0-9])/i.test(hay) ||
-    /^(?:BZ|LS)\d+/i.test(des)
+    /(?:^|[^A-Z0-9])(?:BUZZER|BEEPER|PIEZO|SPEAKER|SPK)\d*(?=$|[^A-Z0-9])/i.test(hay) ||
+    /^(?:BZ|LS|SPK|BUZZER|BEEPER|BELL|PIEZO)\d*$/i.test(des)
   ) {
     const smdSz = hay.match(/(?:^|[^0-9])(5050|7575|8585)(?=$|[^0-9])/);
-    if (smdSz || /SMD/i.test(fp)) {
+    if (smdSz || (/SMD/i.test(fp) && !(padMetrics && padMetrics.holeCount >= 2))) {
       const code = smdSz?.[1] ?? '7575';
       const side = code === '5050' ? 5.0 : code === '8585' ? 8.5 : 7.5;
       const h = code === '5050' ? 2.0 : code === '8585' ? 4.0 : 3.0;
@@ -1141,13 +1314,18 @@ export function resolveComponentSpec(
         polarized: true,
       };
     }
-    const diaMatch = hay.match(/(?:D|DIA|BD)?(\d{1,2}(?:\.\d+)?)\s*MM/i);
-    const dia = diaMatch ? Math.min(18, Math.max(6, Number(diaMatch[1]))) : 12.0;
+    const diaMatch = hay.match(/(?:D|DIA|BD)(\d{1,2}(?:\.\d+)?)(?:MM)?(?=$|[^0-9])/i);
+    const padSpan = padMetrics ? Math.max(padMetrics.padSpanX, padMetrics.padSpanY) : 0;
+    const dia = diaMatch
+      ? Math.min(18, Math.max(6, Number(diaMatch[1])))
+      : padSpan >= 5.0
+        ? Math.min(16, Math.max(9.0, Math.round(padSpan * 1.05 * 2) / 2))
+        : 12.0;
     return {
       style: 'buzzer_tht',
       length: dia,
       width: dia,
-      height: expH ?? (dia <= 9.5 ? 5.0 : 6.0),
+      height: expH ?? (dia <= 9.5 ? 5.2 : 6.5),
       diameter: dia,
       compactLabel: `Buzzer ${formatDim(dia)}mm`,
       polarized: true,
@@ -1502,22 +1680,54 @@ export function resolveComponentSpec(
   // 9. RF / WIRELESS MCU MODULES
   // =========================================================================
   if (
-    /(?:^|[^A-Z0-9])(ESP32[-_ ]?(?:S2|S3|C3|C6|H2)?[-_ ]?(?:WROOM|WROVER|MINI)(?:[-_ ]?\d+[A-Z0-9]*)?|ESP[-_ ]?12[EF]?|RA[-_ ]?0[12]|MDBT(?:42|50)Q|NRF52\d*[-_ ]?MOD)(?=$|[^A-Z0-9])/i.test(
+    /(?:^|[^A-Z0-9])(ESP32[-_ ]?(?:S2|S3|C2|C3|C6|H2)?[-_ ]?(?:WROOM|WROVER|MINI)(?:[-_ ]?\d+[A-Z0-9]*)?|ESP[-_ ]?12[EF]?|RA[-_ ]?0[12]|MDBT(?:42|50)Q|NRF52\d*[-_ ]?MOD)(?=$|[^A-Z0-9])/i.test(
       hay
     )
   ) {
-    let l = 18.0; let w = 25.5; let h = 3.1; let label = 'ESP32-WROOM';
-    if (/MINI/i.test(hay)) { l = 13.2; w = 16.6; h = 2.4; label = 'ESP32-MINI'; }
-    else if (/ESP[-_ ]?12/i.test(hay)) { l = 16.0; w = 24.0; h = 3.0; label = 'ESP-12F'; }
-    else if (/RA[-_ ]?0[12]/i.test(hay)) { l = 16.0; w = 17.0; h = 3.2; label = 'Ra-02'; }
-    else if (/MDBT/i.test(hay)) { l = 10.5; w = 15.8; h = 2.1; label = 'nRF52 Mod'; }
-    const oriented = alignRectWithPads(item, l, w, padMetrics);
+    let mW = 18.0; let mL = 25.5; let h = 3.1; let label = 'ESP32-WROOM';
+    const isExtAnt = /[-_ ]?(?:1U|2U|UE|U)\b/i.test(hay);
+    if (/MINI/i.test(hay)) {
+      const padWide = padMetrics ? Math.min(padMetrics.padSpanX, padMetrics.padSpanY) : 0;
+      const isS2S3 = /S[23][-_ ]?MINI/i.test(hay) || (!/C[236]|H2|8684/i.test(hay) && padWide >= 14.2);
+      if (isS2S3) {
+        mW = 15.4;
+        mL = isExtAnt ? 15.4 : 20.5;
+        h = 2.4;
+        label = /S2/i.test(hay) ? 'ESP32-S2-MINI' : 'ESP32-S3-MINI';
+      } else {
+        mW = 13.2;
+        mL = isExtAnt ? 13.2 : 16.6;
+        h = 2.4;
+        label = 'ESP32-MINI';
+      }
+    } else if (/WROVER/i.test(hay)) {
+      mW = 18.0; mL = 31.4; h = 3.3; label = 'ESP32-WROVER';
+    } else if (/WROOM/i.test(hay)) {
+      mW = 18.0; mL = isExtAnt ? 19.2 : 25.5; h = 3.1; label = 'ESP32-WROOM';
+    } else if (/ESP[-_ ]?12/i.test(hay)) {
+      mW = 16.0; mL = 24.0; h = 3.0; label = 'ESP-12F';
+    } else if (/RA[-_ ]?0[12]/i.test(hay)) {
+      mW = 16.0; mL = 17.0; h = 3.2; label = 'Ra-02';
+    } else if (/MDBT/i.test(hay)) {
+      mW = 10.5; mL = 15.8; h = 2.1; label = 'nRF52 Mod';
+    }
+
+    const antennaEdge: BoardEdge =
+      flipEdgeForBottom(padMetrics?.padlessEdge ?? null, item.side) ??
+      (padMetrics && padMetrics.localBoardEdge && padMetrics.nearestBoardEdgeDist <= 16
+        ? flipEdgeForBottom(padMetrics.localBoardEdge, item.side) ?? 'top'
+        : 'top');
+    const sideways = antennaEdge === 'left' || antennaEdge === 'right';
+    const edgeShift = computeRfAntennaShift(mL, antennaEdge, item.side, padMetrics);
+
     return {
       style: 'rf_module',
-      length: oriented.length,
-      width: oriented.width,
+      length: sideways ? mL : mW,
+      width: sideways ? mW : mL,
       height: h,
-      variant: /RA[-_ ]?0[12]/i.test(hay) ? 'ra02' : 'pcb_ant',
+      antennaEdge,
+      edgeShift,
+      variant: /RA[-_ ]?0[12]/i.test(hay) ? 'ra02' : isExtAnt ? 'ext_ant' : 'pcb_ant',
       compactLabel: label,
       polarized: true,
     };
@@ -1532,7 +1742,7 @@ export function resolveComponentSpec(
       hay
     )
   ) {
-    const tabEdge = flipEdgeForBottom(padMetrics?.asymmetricTabSide ?? null, item.side) ?? 'top';
+    const { tabEdge } = resolveAsymmetricTabEdge(item, 'Y', padMetrics);
     const sideways = tabEdge === 'left' || tabEdge === 'right';
     return {
       style: 'pdfn_power',
@@ -1550,7 +1760,7 @@ export function resolveComponentSpec(
       hay
     )
   ) {
-    const tabEdge = flipEdgeForBottom(padMetrics?.asymmetricTabSide ?? null, item.side) ?? 'top';
+    const { tabEdge } = resolveAsymmetricTabEdge(item, 'Y', padMetrics);
     return {
       style: 'pdfn_power',
       length: 3.3,
@@ -1566,7 +1776,7 @@ export function resolveComponentSpec(
   // 10b. TO Power & THT Transistors (TO-252, TO-263, TO-247, TO-220, TO-92)
   if (/(?:^|[^A-Z0-9])(?:TO[-_ ]?252|D[-_ ]?PAK)(?:[-_ ]?[235]L?|AA|AB|AD)?(?=$|[^A-Z0-9])/i.test(hay)) {
     const is5 = /252[-_ ]?5|D[-_ ]?PAK[-_ ]?5/i.test(hay) || item.pins >= 5;
-    const tabEdge = flipEdgeForBottom(padMetrics?.asymmetricTabSide ?? null, item.side) ?? 'top';
+    const { tabEdge } = resolveAsymmetricTabEdge(item, 'Y', padMetrics);
     const sideways = tabEdge === 'left' || tabEdge === 'right';
     return {
       style: 'to252',
@@ -1582,7 +1792,7 @@ export function resolveComponentSpec(
   if (/(?:^|[^A-Z0-9])(?:TO[-_ ]?263|D2[-_ ]?PAK|DDPAK)(?:[-_ ]?[2357]L?|AA|AB)?(?=$|[^A-Z0-9])/i.test(hay)) {
     const is7 = /263[-_ ]?7|D2PAK[-_ ]?7/i.test(hay) || item.pins >= 7;
     const is5 = !is7 && (/263[-_ ]?5|D2PAK[-_ ]?5/i.test(hay) || item.pins >= 5);
-    const tabEdge = flipEdgeForBottom(padMetrics?.asymmetricTabSide ?? null, item.side) ?? 'top';
+    const { tabEdge } = resolveAsymmetricTabEdge(item, 'Y', padMetrics);
     const sideways = tabEdge === 'left' || tabEdge === 'right';
     return {
       style: 'to263',
@@ -1631,8 +1841,8 @@ export function resolveComponentSpec(
   for (const [sv, re] of sotMatchers) {
     if (re.test(fp)) {
       const t = SOT_TABLE[sv];
-      const leadAxis = resolve2SideLeadAxis(item, t.l, t.span, padMetrics);
-      const tabEdge = flipEdgeForBottom(padMetrics?.asymmetricTabSide ?? null, item.side) ?? (leadAxis === 'X' ? 'right' : 'top');
+      const axisFallback = resolve2SideLeadAxis(item, t.l, t.span, padMetrics);
+      const { tabEdge, leadAxis } = resolveAsymmetricTabEdge(item, axisFallback, padMetrics);
       return {
         style: 'sot_pkg',
         sotVariant: sv,
@@ -1659,24 +1869,93 @@ export function resolveComponentSpec(
   ];
   for (const [re, l, w, h, span, label] of sodTable) {
     if (re.test(fp)) {
-      return { style: 'diode_sod', length: l, width: w, height: h, leadSpan: span, compactLabel: label, polarized: true };
+      const dOri = resolveDiodeOrientation(item, l, w, padMetrics);
+      return {
+        style: 'diode_sod',
+        length: dOri.length,
+        width: dOri.width,
+        height: h,
+        leadSpan: span,
+        leadAxis: dOri.leadAxis,
+        cathodeSign: dOri.cathodeSign,
+        compactLabel: label,
+        polarized: true,
+      };
     }
   }
 
   if (/(?:^|[^A-Z0-9])(?:D[-_ ]?SMC|SMCF?|DO[-_ ]?214AB)(?=$|[^A-Z0-9])/i.test(fp)) {
-    return { style: 'diode_do214', length: 7.0, width: 5.9, height: 2.4, leadSpan: 8.0, variant: 'SMC', compactLabel: 'SMC', polarized: true };
+    const dOri = resolveDiodeOrientation(item, 7.0, 5.9, padMetrics);
+    return {
+      style: 'diode_do214',
+      length: dOri.length,
+      width: dOri.width,
+      height: 2.4,
+      leadSpan: 8.0,
+      leadAxis: dOri.leadAxis,
+      cathodeSign: dOri.cathodeSign,
+      variant: 'SMC',
+      compactLabel: 'SMC',
+      polarized: true,
+    };
   }
   if (/(?:^|[^A-Z0-9])(?:D[-_ ]?SMB|SMBF?|DO[-_ ]?214AA)(?=$|[^A-Z0-9])/i.test(fp)) {
-    return { style: 'diode_do214', length: 4.6, width: 3.6, height: 2.3, leadSpan: 5.4, variant: 'SMB', compactLabel: 'SMB', polarized: true };
+    const dOri = resolveDiodeOrientation(item, 4.6, 3.6, padMetrics);
+    return {
+      style: 'diode_do214',
+      length: dOri.length,
+      width: dOri.width,
+      height: 2.3,
+      leadSpan: 5.4,
+      leadAxis: dOri.leadAxis,
+      cathodeSign: dOri.cathodeSign,
+      variant: 'SMB',
+      compactLabel: 'SMB',
+      polarized: true,
+    };
   }
   if (/(?:^|[^A-Z0-9])(?:D[-_ ]?SMA|SMAF?|DO[-_ ]?214AC)(?=$|[^A-Z0-9])/i.test(fp) && !/(?:COAX|RF|CONN|JACK|EDGE)/i.test(hay)) {
-    return { style: 'diode_do214', length: 4.5, width: 2.6, height: 2.2, leadSpan: 5.0, variant: 'SMA', compactLabel: 'SMA', polarized: true };
+    const dOri = resolveDiodeOrientation(item, 4.5, 2.6, padMetrics);
+    return {
+      style: 'diode_do214',
+      length: dOri.length,
+      width: dOri.width,
+      height: 2.2,
+      leadSpan: 5.0,
+      leadAxis: dOri.leadAxis,
+      cathodeSign: dOri.cathodeSign,
+      variant: 'SMA',
+      compactLabel: 'SMA',
+      polarized: true,
+    };
   }
   if (/(?:^|[^A-Z0-9])(?:MINI[-_ ]?MELF|LL[-_ ]?34|SOD[-_ ]?80C?|DO[-_ ]?213AC)(?=$|[^A-Z0-9])/i.test(fp)) {
-    return { style: 'diode_melf', length: 3.5, width: 1.5, height: 1.5, diameter: 1.5, compactLabel: 'MiniMELF', polarized: true };
+    const dOri = resolveDiodeOrientation(item, 3.5, 1.5, padMetrics);
+    return {
+      style: 'diode_melf',
+      length: dOri.length,
+      width: dOri.width,
+      height: 1.5,
+      diameter: 1.5,
+      leadAxis: dOri.leadAxis,
+      cathodeSign: dOri.cathodeSign,
+      compactLabel: 'MiniMELF',
+      polarized: true,
+    };
   }
   if (/(?:^|[^A-Z0-9])(?:MELF|LL[-_ ]?41|DO[-_ ]?213AB)(?=$|[^A-Z0-9])/i.test(fp)) {
-    return { style: 'diode_melf', length: 5.2, width: 2.5, height: 2.5, diameter: 2.5, compactLabel: 'MELF', polarized: true };
+    const dOri = resolveDiodeOrientation(item, 5.2, 2.5, padMetrics);
+    return {
+      style: 'diode_melf',
+      length: dOri.length,
+      width: dOri.width,
+      height: 2.5,
+      diameter: 2.5,
+      leadAxis: dOri.leadAxis,
+      cathodeSign: dOri.cathodeSign,
+      compactLabel: 'MELF',
+      polarized: true,
+    };
   }
   const axialDiode: Array<[RegExp, number, number, number, string, string]> = [
     [/(?:^|[^A-Z0-9])(?:DO[-_ ]?35|DO[-_ ]?204AH)(?=$|[^A-Z0-9])/i, 3.6, 1.8, 7.62, 'glass', 'DO-35'],
@@ -1686,7 +1965,20 @@ export function resolveComponentSpec(
   ];
   for (const [re, l, d, p, variant, label] of axialDiode) {
     if (re.test(fp)) {
-      return { style: 'diode_axial', length: l, width: d, height: d + 0.15, diameter: d, pitch: p, variant, compactLabel: label, polarized: true };
+      const dOri = resolveDiodeOrientation(item, l, d, padMetrics);
+      return {
+        style: 'diode_axial',
+        length: dOri.length,
+        width: dOri.width,
+        height: d + 0.15,
+        diameter: d,
+        pitch: p,
+        leadAxis: dOri.leadAxis,
+        cathodeSign: dOri.cathodeSign,
+        variant,
+        compactLabel: label,
+        polarized: true,
+      };
     }
   }
 
@@ -2222,12 +2514,15 @@ export function resolveComponentSpec(
     // 14d. 2-pad passive / diode / large power inductor fallback
     if (padMetrics.padCount === 2) {
       if (/^D\d+/i.test(des)) {
+        const dOri = resolveDiodeOrientation(item, Math.max(sx, sy) * 0.88, Math.min(sx, sy) * 0.9, padMetrics);
         return {
           style: 'diode_do214',
-          length: Math.max(sx, sy) * 0.88,
-          width: Math.min(sx, sy) * 0.9,
+          length: dOri.length,
+          width: dOri.width,
           height: Math.min(2.4, Math.max(0.8, Math.min(sx, sy) * 0.55)),
           leadSpan: Math.max(sx, sy),
+          leadAxis: dOri.leadAxis,
+          cathodeSign: dOri.cathodeSign,
           compactLabel: `${formatDim(sx)}x${formatDim(sy)}mm`,
           polarized: true,
         };

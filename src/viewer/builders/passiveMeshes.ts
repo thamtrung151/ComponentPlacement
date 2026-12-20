@@ -230,7 +230,7 @@ export function buildPassiveOrMagneticMesh(
 
       // Brushed silver aluminum cylindrical can
       const canH = Math.max(1.5, H - baseH);
-      const canMat = pal.make(0xd4d9df, 0.26, 0.88);
+      const canMat = pal.make(0xdce2e8, 0.28, 0.76);
       const can = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.5, d * 0.5, canH, 28), canMat);
       can.rotation.x = Math.PI * 0.5;
       can.position.set(0, 0, baseH + canH * 0.5);

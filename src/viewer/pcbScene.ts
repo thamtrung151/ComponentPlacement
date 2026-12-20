@@ -127,7 +127,7 @@ export class PcbSceneController {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.16;
+    this.renderer.toneMappingExposure = 0.98;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setClearColor(0x0a0a0a, 1);
@@ -138,10 +138,11 @@ export class PcbSceneController {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0a0a0a);
 
-    // Synthesize symmetric two-sided bench-lamp studio softbox IBL so tin, steel, gold, and glossy mask reflect bright clean highlights on BOTH Top and Bottom faces
+    // High-contrast studio strip-light PMREM IBL: dark-neutral walls prevent diffuse PCB washout
+    // while angled softbox strips give tin leads, steel shields, and ENIG gold pads crisp bright highlights.
     this.envRenderTarget = this.createPcbStudioEnvironment();
     this.scene.environment = this.envRenderTarget.texture;
-    this.scene.environmentIntensity = 1.05;
+    this.scene.environmentIntensity = 0.54;
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
@@ -149,30 +150,30 @@ export class PcbSceneController {
     this.camera.up.set(0, 1, 0);
     this.syncCameraTransform();
 
-    // Neutral bench lighting with symmetric Top/Bottom soft shadows for grounded realism
-    const hemi = new THREE.HemisphereLight(0xf6f8fc, 0xd8dee6, 0.72);
+    // Calibrated bench lighting with symmetric Top/Bottom soft shadows (balanced with IBL, no glare blowout)
+    const hemi = new THREE.HemisphereLight(0xeef2f7, 0x9aa4b2, 0.42);
     this.scene.add(hemi);
 
-    this.topKeyLight = new THREE.DirectionalLight(0xffffff, 1.35);
-    this.topKeyLight.position.set(24, -20, 48);
+    this.topKeyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+    this.topKeyLight.position.set(28, -24, 44);
     this.topKeyLight.castShadow = true;
     this.topKeyLight.shadow.mapSize.set(2048, 2048);
     this.topKeyLight.shadow.bias = -0.0004;
     this.topKeyLight.shadow.normalBias = 0.015;
-    this.topKeyLight.shadow.radius = 2.6;
+    this.topKeyLight.shadow.radius = 2.4;
     this.scene.add(this.topKeyLight);
 
-    this.botKeyLight = new THREE.DirectionalLight(0xf6f8fc, 1.25);
-    this.botKeyLight.position.set(-22, 18, -48);
+    this.botKeyLight = new THREE.DirectionalLight(0xf4f7fb, 0.88);
+    this.botKeyLight.position.set(-26, 22, -44);
     this.botKeyLight.castShadow = true;
     this.botKeyLight.shadow.mapSize.set(2048, 2048);
     this.botKeyLight.shadow.bias = -0.0004;
     this.botKeyLight.shadow.normalBias = 0.015;
-    this.botKeyLight.shadow.radius = 2.6;
+    this.botKeyLight.shadow.radius = 2.4;
     this.scene.add(this.botKeyLight);
 
-    const sideFill = new THREE.DirectionalLight(0xeef3f8, 0.42);
-    sideFill.position.set(-40, 35, 16);
+    const sideFill = new THREE.DirectionalLight(0xdce5f0, 0.24);
+    sideFill.position.set(-38, 32, 16);
     this.scene.add(sideFill);
 
     this.rootGroup = new THREE.Group();
@@ -200,20 +201,21 @@ export class PcbSceneController {
   }
 
   /**
-   * Builds a procedural symmetric studio lightbox PMREM environment centered on the XY PCB plane
-   * (+Z overhead bench lamps and -Z bottom lamps plus 4 angled softboxes) so metals stay bright silver.
+   * Builds a high-contrast studio strip-light PMREM environment centered on the XY PCB plane.
+   * Dark-neutral walls keep flat PCB solder mask rich and glare-free while angled off-axis strip
+   * lights give tin leads, steel shields, aluminum cans, and gold pads clean silvery reflections.
    */
   private createPcbStudioEnvironment(): THREE.WebGLRenderTarget {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     pmrem.compileEquirectangularShader();
 
     const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x707782);
+    envScene.background = new THREE.Color(0x22262c);
 
-    // Soft bright surround enclosure
+    // Dark-neutral negative-fill studio enclosure so solder mask never washes out to white
     const room = new THREE.Mesh(
       new THREE.BoxGeometry(36, 36, 36),
-      new THREE.MeshBasicMaterial({ color: 0x7a828d, side: THREE.BackSide })
+      new THREE.MeshBasicMaterial({ color: 0x262b32, side: THREE.BackSide })
     );
     envScene.add(room);
 
@@ -233,23 +235,23 @@ export class PcbSceneController {
       envScene.add(m);
     };
 
-    // Main overhead (+Z) and bottom (-Z) studio softboxes (high luminance for crisp silvery tin)
-    addSoftbox(0xffffff, 18, 18, [0, 0, 15], [0, 0, 0]);
-    addSoftbox(0xffffff, 18, 18, [0, 0, -15], [0, 0, 0]);
+    // Soft muted zenith & nadir fill (prevents direct top-down mirror glare on flat PCB face)
+    addSoftbox(0x88929e, 10, 10, [0, 0, 16], [0, 0, 0]);
+    addSoftbox(0x88929e, 10, 10, [0, 0, -16], [0, 0, 0]);
 
-    // 4 angled specular fill panels (adds realistic gradient reflection across curved/beveled metal)
-    addSoftbox(0xf4f7fc, 14, 9, [12, -10, 10], [0, 0, 0]);
-    addSoftbox(0xeef4fa, 14, 9, [-12, 10, 10], [0, 0, 0]);
-    addSoftbox(0xf4f7fc, 14, 9, [-12, -10, -10], [0, 0, 0]);
-    addSoftbox(0xeef4fa, 14, 9, [12, 10, -10], [0, 0, 0]);
+    // 4 crisp angled studio strip softboxes (glints cleanly across beveled tin leads, cans, and shields)
+    addSoftbox(0xf4f7fc, 11, 5.5, [13, -11, 11], [0, 0, 0]);
+    addSoftbox(0xe8eff8, 11, 5.5, [-13, 11, 11], [0, 0, 0]);
+    addSoftbox(0xf4f7fc, 11, 5.5, [-13, -11, -11], [0, 0, 0]);
+    addSoftbox(0xe8eff8, 11, 5.5, [13, 11, -11], [0, 0, 0]);
 
-    // Warm subtle side bounce strips for natural metal richness
-    addSoftbox(0xfff5e4, 16, 6, [15, 0, 0], [0, 0, 0]);
-    addSoftbox(0xe4f0ff, 16, 6, [-15, 0, 0], [0, 0, 0]);
-    addSoftbox(0xf0f4f8, 16, 6, [0, 15, 0], [0, 0, 0]);
-    addSoftbox(0xf0f4f8, 16, 6, [0, -15, 0], [0, 0, 0]);
+    // Horizon grazing rim strips (gives vertical component sidewalls and metal pins bright metallic definition)
+    addSoftbox(0xeef2f7, 14, 4.5, [15, 0, 2], [0, 0, 0]);
+    addSoftbox(0xdde7f4, 14, 4.5, [-15, 0, -2], [0, 0, 0]);
+    addSoftbox(0xe4ebf2, 14, 4.5, [0, 15, 2], [0, 0, 0]);
+    addSoftbox(0xe4ebf2, 14, 4.5, [0, -15, -2], [0, 0, 0]);
 
-    const rt = pmrem.fromScene(envScene, 0.035);
+    const rt = pmrem.fromScene(envScene, 0.04);
     envScene.traverse((obj) => {
       if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
       const mat = (obj as THREE.Mesh).material;
@@ -737,9 +739,9 @@ export class PcbSceneController {
       cylGeo.rotateX(Math.PI * 0.5);
 
       const mat = new THREE.MeshStandardMaterial({
-        color: isPlated ? 0xebd06b : 0x121315,
-        roughness: isPlated ? 0.22 : 0.9,
-        metalness: isPlated ? 0.9 : 0.04,
+        color: isPlated ? 0xe5c352 : 0x121315,
+        roughness: isPlated ? 0.25 : 0.9,
+        metalness: isPlated ? 0.8 : 0.04,
         side: THREE.DoubleSide,
       });
 

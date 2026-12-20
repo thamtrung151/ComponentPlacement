@@ -71,21 +71,49 @@ function createLabelSprite(text: string): THREE.Sprite {
   return sprite;
 }
 
-function computeLocalPin1Sign(item: ComponentItem): { sx: number; sy: number } {
-  if (item.pad1X === undefined || item.pad1Y === undefined) {
-    return { sx: -1, sy: item.side === 'B' ? -1 : 1 };
+function computeLocalPin1Sign(
+  item: ComponentItem,
+  spec: ComponentSpec
+): { sx: number; sy: number } {
+  // Priority 1: Exact CPL Pad 1 coordinates
+  if (item.pad1X !== undefined && item.pad1Y !== undefined) {
+    const dx = item.pad1X - item.x;
+    const dy = item.pad1Y - item.y;
+    const rad = (-item.rotation * Math.PI) / 180;
+    const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
+    // Bottom components undergo a 180-deg X flip inside their rotation pivot, inverting local Y
+    const localY = item.side === 'B' ? -ly : ly;
+    return {
+      sx: lx >= 0 ? 1 : -1,
+      sy: localY >= 0 ? 1 : -1,
+    };
   }
-  const dx = item.pad1X - item.x;
-  const dy = item.pad1Y - item.y;
-  const rad = (-item.rotation * Math.PI) / 180;
-  const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
-  const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
-  // Bottom components undergo a 180-deg X flip inside their rotation pivot, inverting local Y
-  const localY = item.side === 'B' ? -ly : ly;
-  return {
-    sx: lx >= 0 ? 1 : -1,
-    sy: localY >= 0 ? 1 : -1,
-  };
+
+  const fp = item.footprint.toUpperCase();
+  const botFlip = item.side === 'B' ? -1 : 1;
+
+  // Priority 2: Explicit EasyEDA / LCSC Pin-1 corner suffix (-BL / -TL / -BR / -TR)
+  if (/(?:^|[-_])BL(?:$|[-_])/i.test(fp)) return { sx: -1, sy: -1 * botFlip };
+  if (/(?:^|[-_])TL(?:$|[-_])/i.test(fp)) return { sx: -1, sy: 1 * botFlip };
+  if (/(?:^|[-_])BR(?:$|[-_])/i.test(fp)) return { sx: 1, sy: -1 * botFlip };
+  if (/(?:^|[-_])TR(?:$|[-_])/i.test(fp)) return { sx: 1, sy: 1 * botFlip };
+
+  // Priority 3: Constrain Pin 1 to the multi-pin side strictly opposite tabEdge (SOT-223, PDFN5x6, SOT-23-5)
+  if (spec.tabEdge) {
+    if (spec.tabEdge === 'left') return { sx: 1, sy: -1 * botFlip };
+    if (spec.tabEdge === 'right') return { sx: -1, sy: -1 * botFlip };
+    if (spec.tabEdge === 'top') return { sx: -1, sy: -1 };
+    if (spec.tabEdge === 'bottom') return { sx: 1, sy: 1 };
+  }
+
+  // Priority 4: JEDEC horizontal SOT-23-5/6 (leadAxis === 'Y') puts Pin 1 at Bottom-Left (-1, -1);
+  // KiCad vertical SOT-23-6 (leadAxis === 'X') puts Pin 1 at Top-Left (-1, +1).
+  if (spec.style === 'sot_pkg' && spec.leadAxis === 'Y') {
+    return { sx: -1, sy: -1 * botFlip };
+  }
+
+  return { sx: -1, sy: 1 * botFlip };
 }
 
 /**
@@ -123,11 +151,11 @@ export function buildComponentMesh(
 
   const pal: BuilderPalette = {
     make: registerMat,
-    silver: registerMat(0xeef2f6, 0.2, 0.86),
-    gold: registerMat(0xefd06a, 0.2, 0.9),
-    epoxyDark: registerMat(0x272b32, 0.44, 0.06),
-    cavityDark: registerMat(0x0f1115, 0.86, 0.04),
-    steel: registerMat(0xe3e8ee, 0.22, 0.9),
+    silver: registerMat(0xe2e7ed, 0.26, 0.72),
+    gold: registerMat(0xe6c352, 0.25, 0.78),
+    epoxyDark: registerMat(0x242830, 0.48, 0.05),
+    cavityDark: registerMat(0x111318, 0.86, 0.04),
+    steel: registerMat(0xd8dfe6, 0.28, 0.76),
   };
 
   const { length: L, width: W, height: H } = spec;
@@ -175,7 +203,7 @@ export function buildComponentMesh(
     'generic',
   ]);
   if (spec.polarized && pin1Styles.has(spec.style)) {
-    const { sx, sy } = computeLocalPin1Sign(item);
+    const { sx, sy } = computeLocalPin1Sign(item, spec);
     const dotR = Math.max(0.1, Math.min(0.42, Math.min(L, W) * 0.095));
     const pinDotMat = new THREE.MeshBasicMaterial({ color: 0xf5f5f5 });
     const pinDot = new THREE.Mesh(new THREE.CircleGeometry(dotR, 16), pinDotMat);
@@ -188,13 +216,30 @@ export function buildComponentMesh(
     group.add(pinDot);
   }
 
-  // Enable soft grounded contact shadows on all solid component meshes (skip invisible collider, badges, lines)
+  // Enable soft grounded contact shadows on solid meshes (respecting noShadow flags for hollow white shrouds)
   group.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
+      obj.castShadow = !obj.userData.noShadowCast;
+      obj.receiveShadow = !obj.userData.noShadowReceive;
     }
   });
+
+  // Compute any local XY shift applied by edge-aligned USB receptacles or RF antenna modules
+  let shiftX = 0;
+  let shiftY = 0;
+  if (spec.edgeShift) {
+    if (spec.style === 'rf_module' && spec.antennaEdge) {
+      if (spec.antennaEdge === 'top') shiftY = spec.edgeShift;
+      else if (spec.antennaEdge === 'bottom') shiftY = -spec.edgeShift;
+      else if (spec.antennaEdge === 'left') shiftX = -spec.edgeShift;
+      else if (spec.antennaEdge === 'right') shiftX = spec.edgeShift;
+    } else if (spec.frontEdge) {
+      if (spec.frontEdge === 'bottom') shiftY = spec.edgeShift;
+      else if (spec.frontEdge === 'top') shiftY = -spec.edgeShift;
+      else if (spec.frontEdge === 'right') shiftX = -spec.edgeShift;
+      else if (spec.frontEdge === 'left') shiftX = spec.edgeShift;
+    }
+  }
 
   // Invisible hit collider with minimum 0.95mm touchable size for effortless picking
   const hitL = Math.max(0.95, L + 0.25);
@@ -204,7 +249,7 @@ export function buildComponentMesh(
     new THREE.BoxGeometry(hitL, hitW, hitH),
     new THREE.MeshBasicMaterial({ visible: false })
   );
-  hitMesh.position.set(0, 0, hitH * 0.5);
+  hitMesh.position.set(shiftX, shiftY, hitH * 0.5);
   hitMesh.userData = { designator: item.designator, isHitTarget: true };
   group.add(hitMesh);
 
@@ -217,7 +262,7 @@ export function buildComponentMesh(
     edgesGeo,
     new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.95 })
   );
-  outlineBox.position.set(0, 0, boxH * 0.5);
+  outlineBox.position.set(shiftX, shiftY, boxH * 0.5);
   outlineBox.visible = false;
   group.add(outlineBox);
 
@@ -227,7 +272,7 @@ export function buildComponentMesh(
     new THREE.CircleGeometry(badgeR, 16),
     new THREE.MeshBasicMaterial({ color: 0x69c763, side: THREE.DoubleSide })
   );
-  solderedBadge.position.set(0, 0, H + 0.055);
+  solderedBadge.position.set(shiftX, shiftY, H + 0.055);
   solderedBadge.visible = false;
   group.add(solderedBadge);
 
@@ -235,7 +280,7 @@ export function buildComponentMesh(
   const labelSprite = createLabelSprite(item.designator);
   const labelScale = Math.max(0.85, Math.min(2.2, Math.max(L, W) * 0.4 + 0.55));
   labelSprite.scale.set(labelScale * 1.4, labelScale * 0.52, 1);
-  labelSprite.position.set(0, 0, H + 0.65);
+  labelSprite.position.set(shiftX, shiftY, H + 0.65);
   group.add(labelSprite);
 
   return {

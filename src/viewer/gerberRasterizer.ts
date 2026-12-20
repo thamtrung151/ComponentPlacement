@@ -299,34 +299,34 @@ const SOLDER_MASK_PALETTES: Record<
   { maskBase: string; maskedCopper: string; silk: string; padFinish: string }
 > = {
   green: {
-    maskBase: '#165b33',
-    maskedCopper: '#25804c',
-    silk: '#f5f7f3',
-    padFinish: '#ebd06b',
+    maskBase: '#124e2b',
+    maskedCopper: '#1e7041',
+    silk: '#f0f3ee',
+    padFinish: '#e2bf52',
   },
   black: {
-    maskBase: '#1e2125',
-    maskedCopper: '#30363d',
-    silk: '#f3f5f1',
-    padFinish: '#ebd06b',
+    maskBase: '#181b1f',
+    maskedCopper: '#2a3038',
+    silk: '#eef0ec',
+    padFinish: '#e2bf52',
   },
   blue: {
-    maskBase: '#15447c',
-    maskedCopper: '#2466b3',
-    silk: '#f4f6fa',
-    padFinish: '#ebd06b',
+    maskBase: '#123b6e',
+    maskedCopper: '#1f5ba0',
+    silk: '#f0f3f7',
+    padFinish: '#e2bf52',
   },
   red: {
-    maskBase: '#8a1c21',
-    maskedCopper: '#b42c33',
-    silk: '#f6f4f1',
-    padFinish: '#ebd06b',
+    maskBase: '#7a181d',
+    maskedCopper: '#a4262c',
+    silk: '#f3f1ee',
+    padFinish: '#e2bf52',
   },
   white: {
-    maskBase: '#e8eae4',
-    maskedCopper: '#d2d7cb',
-    silk: '#1d201e',
-    padFinish: '#e5c458',
+    maskBase: '#d4d7d0',
+    maskedCopper: '#bcc2b5',
+    silk: '#1a1d1b',
+    padFinish: '#d8b448',
   },
 };
 
@@ -379,9 +379,9 @@ export function buildRealisticSurfaceMaps(
   aCtx.fillStyle = palette.maskBase;
   aCtx.fillRect(0, 0, cfg.widthPx, cfg.heightPx);
 
-  // Solder mask lacquer: glossy satin (G roughness ~0.32 -> 82, black matte ~0.46 -> 118; B metalness ~0.03 -> 8)
-  const maskRough = maskColor === 'black' ? 118 : 82;
-  mrCtx.fillStyle = `rgb(0, ${maskRough}, 8)`;
+  // Solder mask lacquer: realistic satin-matte (prevents white mirror glare while keeping subtle sheen)
+  const maskRough = maskColor === 'black' ? 178 : maskColor === 'white' ? 168 : 148;
+  mrCtx.fillStyle = `rgb(0, ${maskRough}, 4)`;
   mrCtx.fillRect(0, 0, cfg.widthPx, cfg.heightPx);
 
   bCtx.fillStyle = '#505050';
@@ -397,21 +397,21 @@ export function buildRealisticSurfaceMaps(
     const cuAlbedo = rasterizeGerberLayer(copperLayer, cfg, palette.maskedCopper, outline, false);
     aCtx.drawImage(cuAlbedo, 0, 0);
 
-    const cuBump = rasterizeGerberLayer(copperLayer, cfg, '#a6a6a6', outline, false);
+    const cuBump = rasterizeGerberLayer(copperLayer, cfg, '#a4a4a4', outline, false);
     bCtx.drawImage(cuBump, 0, 0);
 
-    // Slightly smoother lacquer over flat copper pours
+    // Slightly smoother satin lacquer over flat copper pours
     const cuMr = rasterizeGerberLayer(
       copperLayer,
       cfg,
-      `rgb(0, ${Math.max(66, maskRough - 14)}, 14)`,
+      `rgb(0, ${Math.max(122, maskRough - 16)}, 8)`,
       outline,
       false
     );
     mrCtx.drawImage(cuMr, 0, 0);
   }
 
-  // 3. Exposed copper pads inside solder mask openings (metallic shiny ENIG Gold: low roughness 0.18, high metalness 0.92)
+  // 3. Exposed copper pads inside solder mask openings (metallic shiny ENIG Gold: roughness 0.23, metalness 0.86)
   const drawExposedLayer = (targetCtx: CanvasRenderingContext2D, color: string): void => {
     if (copperLayer && maskOpen) {
       const layerC = rasterizeGerberLayer(copperLayer, cfg, color, outline, false);
@@ -428,7 +428,7 @@ export function buildRealisticSurfaceMaps(
   };
 
   drawExposedLayer(aCtx, palette.padFinish);
-  drawExposedLayer(mrCtx, 'rgb(0, 46, 236)'); // roughness ~0.18, metalness ~0.92
+  drawExposedLayer(mrCtx, 'rgb(0, 58, 220)'); // roughness ~0.23, metalness ~0.86
   drawExposedLayer(bCtx, '#cccccc');
 
   // 4. Matte silkscreen clipped cleanly out of solder mask openings
@@ -462,7 +462,7 @@ export function buildRealisticSurfaceMaps(
       aCtx.arc(px, py, ringR, 0, Math.PI * 2);
       aCtx.fill();
 
-      mrCtx.fillStyle = 'rgb(0, 46, 236)';
+      mrCtx.fillStyle = 'rgb(0, 58, 220)';
       mrCtx.beginPath();
       mrCtx.arc(px, py, ringR, 0, Math.PI * 2);
       mrCtx.fill();

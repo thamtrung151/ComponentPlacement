@@ -35,13 +35,23 @@ export interface PadGeometryMetrics {
   padSpanY: number;
   padCenterOffsetX: number;
   padCenterOffsetY: number;
+  /** Exact owned pad bounding box in unflipped pivot local frame. */
+  padBounds: { minX: number; maxX: number; minY: number; maxY: number };
   /** Peripheral pad counts per edge in unflipped pivot frame (+Y = top, -Y = bottom). */
   edgeCounts: { left: number; right: number; top: number; bottom: number };
   hasLargeCenterPad: boolean;
   centerPadSize?: { w: number; h: number };
   asymmetricTabSide: BoardEdge | null;
+  /** For asymmetric pin-count packages (SOT-23 1-vs-2, SOT-23-5 2-vs-3): the side with fewer pins. */
+  fewPinSide: BoardEdge | null;
+  /** For 3-sided modules (ESP32-WROOM / ESP32-S3-MINI): the single edge with no pads (antenna end). */
+  padlessEdge: BoardEdge | null;
   /** Resolved lead distribution in unflipped pivot frame: 'X' = leads on -X/+X, 'Y' = leads on -Y/+Y, 'BOTH' = 4 sides. */
   leadAxis: 'X' | 'Y' | 'BOTH' | null;
+  /** Silkscreen perpendicular cathode-bar bias along X (-1 = -X end, +1 = +X end, 0 = neutral). */
+  silkBiasX: -1 | 0 | 1;
+  /** Silkscreen perpendicular cathode-bar bias along Y (-1 = -Y end, +1 = +Y end, 0 = neutral). */
+  silkBiasY: -1 | 0 | 1;
   /** Outward direction toward the closest PCB outline edge, transformed into unflipped pivot local frame. */
   localBoardEdge: BoardEdge | null;
   nearestBoardEdgeDist: number;
@@ -329,17 +339,23 @@ function estimateRoughHalfBox(item: ComponentItem): { ex: number; ey: number; ma
     }
   }
 
+  if (/ESP32[-_ ]?(?:S[23][-_ ]?)?MINI/i.test(fp)) return { ex: 9.0, ey: 11.2, margin: 2.4, allowPth: false };
+  if (/ESP32[-_ ]?(?:S[23][-_ ]?)?WROOM|ESP[-_ ]?12/i.test(fp)) return { ex: 9.8, ey: 13.5, margin: 2.5, allowPth: false };
   if (/EC11|EC12|PEC11|ROTARY/i.test(fp)) return { ex: 6.5, ey: 6.5, margin: 2.2, allowPth: true };
   if (/XT90/i.test(fp)) return { ex: 10.5, ey: 6.0, margin: 2.5, allowPth: true };
   if (/XT60/i.test(fp)) return { ex: 8.5, ey: 5.5, margin: 2.5, allowPth: true };
   if (/XT30/i.test(fp)) return { ex: 5.5, ey: 4.0, margin: 2.0, allowPth: true };
-  if (/USB|TYPE[-_]?C/i.test(fp)) return { ex: 5.0, ey: 4.5, margin: 2.2, allowPth: true };
+  if (/USB|TYPE[-_]?C/i.test(fp)) return { ex: 5.2, ey: 5.0, margin: 2.2, allowPth: true };
+  if (/BUZZER|BEEPER|SPK|PIEZO/i.test(fp + ' ' + des)) return { ex: 6.5, ey: 6.5, margin: 2.2, allowPth: true };
   if (/CR2032/i.test(fp)) return { ex: 12.5, ey: 8.5, margin: 2.2, allowPth: true };
-  if (/SOT[-_]?223/i.test(fp)) return { ex: 3.5, ey: 3.6, margin: 1.0, allowPth: false };
-  if (/SOT[-_]?23|SC[-_]?70|SOT[-_]?323/i.test(fp)) return { ex: 1.5, ey: 1.4, margin: 0.65, allowPth: false };
-  if (/TO[-_]?252|DPAK/i.test(fp)) return { ex: 3.5, ey: 5.2, margin: 1.4, allowPth: false };
-  if (/TO[-_]?263|D2PAK/i.test(fp)) return { ex: 5.3, ey: 7.8, margin: 1.8, allowPth: false };
-  if (/PDFN5|DFN5|POWERPAK|LFPAK56|TDSON/i.test(fp)) return { ex: 2.8, ey: 3.2, margin: 1.1, allowPth: false };
+  if (/SOT[-_]?223/i.test(fp)) return { ex: 4.0, ey: 4.0, margin: 1.2, allowPth: false };
+  if (/SOT[-_]?89/i.test(fp)) return { ex: 2.8, ey: 2.8, margin: 1.0, allowPth: false };
+  if (/SOT[-_]?23|SC[-_]?70|SOT[-_]?323/i.test(fp)) return { ex: 1.7, ey: 1.7, margin: 0.75, allowPth: false };
+  if (/TO[-_]?252|DPAK/i.test(fp)) return { ex: 5.4, ey: 5.4, margin: 1.4, allowPth: false };
+  if (/TO[-_]?263|D2PAK/i.test(fp)) return { ex: 7.8, ey: 7.8, margin: 1.8, allowPth: false };
+  if (/PDFN5|DFN5|POWERPAK|LFPAK56|TDSON/i.test(fp)) return { ex: 3.4, ey: 3.4, margin: 1.2, allowPth: false };
+  if (/SOP[-_ ]?8|SOIC[-_ ]?8|ESOP[-_ ]?8/i.test(fp)) return { ex: 3.6, ey: 3.6, margin: 1.2, allowPth: false };
+  if (/SW[-_ ]?(?:SMD|TH|TACT|PUSH)/i.test(fp)) return { ex: 3.6, ey: 3.6, margin: 1.2, allowPth: true };
 
   // Pad1-assisted span hint when available
   if (item.pad1X !== undefined && item.pad1Y !== undefined) {
@@ -467,6 +483,46 @@ export function analyzeProjectPadGeometry(
     if (sideComps.length === 0) continue;
 
     const pads = buildSidePrimitives(project, side);
+    const silkLayer = side === 'T' ? project.layers.topSilk : project.layers.bottomSilk;
+
+    // Extract silkscreen stroke samples (position + direction vector) for diode cathode-bar detection
+    const silkPts: Array<{ x: number; y: number; ux: number; uy: number; weight: number; isFill: boolean }> = [];
+    if (silkLayer) {
+      for (const op of silkLayer.ops) {
+        if (op.polarity !== 'D') continue;
+        if (op.type === 'line') {
+          const dx = op.x2 - op.x1;
+          const dy = op.y2 - op.y1;
+          const len = Math.hypot(dx, dy);
+          if (len > 0.08 && len <= 10) {
+            silkPts.push({
+              x: (op.x1 + op.x2) * 0.5,
+              y: (op.y1 + op.y2) * 0.5,
+              ux: dx / len,
+              uy: dy / len,
+              weight: len,
+              isFill: false,
+            });
+          }
+        } else if (op.type === 'region') {
+          let sx = 0; let sy = 0; let n = 0;
+          for (const seg of op.segments) {
+            sx += seg.x; sy += seg.y; n++;
+          }
+          if (n >= 3) silkPts.push({ x: sx / n, y: sy / n, ux: 0, uy: 0, weight: 2.4, isFill: true });
+        }
+      }
+    }
+    const silkGrid = new Map<number, number[]>();
+    silkPts.forEach((pt, sIdx) => {
+      const k = cellKey(Math.floor(pt.x / cellSize), Math.floor(pt.y / cellSize));
+      let arr = silkGrid.get(k);
+      if (!arr) {
+        arr = [];
+        silkGrid.set(k, arr);
+      }
+      arr.push(sIdx);
+    });
 
     // Precompute component search boxes & transforms
     const compBoxes = sideComps.map((c) => {
@@ -581,10 +637,15 @@ export function analyzeProjectPadGeometry(
           padSpanY: 0,
           padCenterOffsetX: 0,
           padCenterOffsetY: 0,
+          padBounds: { minX: 0, maxX: 0, minY: 0, maxY: 0 },
           edgeCounts: { left: 0, right: 0, top: 0, bottom: 0 },
           hasLargeCenterPad: false,
           asymmetricTabSide: null,
+          fewPinSide: null,
+          padlessEdge: null,
           leadAxis: null,
+          silkBiasX: 0,
+          silkBiasY: 0,
           localBoardEdge,
           nearestBoardEdgeDist,
           localPads: [],
@@ -607,100 +668,261 @@ export function analyzeProjectPadGeometry(
       const padSpanY = Math.max(0, maxY - minY);
       const padCenterOffsetX = (minX + maxX) * 0.5;
       const padCenterOffsetY = (minY + maxY) * 0.5;
+      const cx = padCenterOffsetX;
+      const cy = padCenterOffsetY;
+      const halfX = Math.max(0.25, padSpanX * 0.5);
+      const halfY = Math.max(0.25, padSpanY * 0.5);
 
-      // Detect large center thermal pad
+      // Separate strictly interior thermal/windowpane paste pads from true outer peripheral pads.
+      // CRITICAL: A PDFN5x6 / TO-252 / SOT-89 / SOT-223 heatsink drain tab TOUCHES an outer perimeter edge
+      // (minX/maxX/minY/maxY), whereas a QFN / ESOP center thermal pad (solid or 2x2 paste windowpanes) sits
+      // strictly INSIDE the outer pin ring!
       const areas = electrical.map((p) => p.area).sort((a, b) => a - b);
       const medianArea = areas.length > 0 ? areas[Math.floor(areas.length * 0.5)] : 0;
 
       let hasLargeCenterPad = false;
       let centerPadSize: { w: number; h: number } | undefined;
+      let interiorAreaSum = 0;
       const peripheral: LocalPadSample[] = [];
+      const edgeMargin = Math.min(0.42, Math.min(halfX, halfY) * 0.22);
 
       for (const p of electrical) {
-        const nearCenter =
-          Math.abs(p.lx - padCenterOffsetX) <= Math.max(0.35, padSpanX * 0.22) &&
-          Math.abs(p.ly - padCenterOffsetY) <= Math.max(0.35, padSpanY * 0.22);
-        const isLarge =
+        const touchesOuterEdge =
+          p.lx - p.w * 0.5 <= minX + edgeMargin ||
+          p.lx + p.w * 0.5 >= maxX - edgeMargin ||
+          p.ly - p.h * 0.5 <= minY + edgeMargin ||
+          p.ly + p.h * 0.5 >= maxY - edgeMargin;
+
+        const strictlyInterior =
+          electrical.length >= 5 &&
+          !touchesOuterEdge &&
+          Math.abs(p.lx - cx) < halfX * 0.58 &&
+          Math.abs(p.ly - cy) < halfY * 0.58;
+
+        const isLargeCenterOnly =
           electrical.length >= 4 &&
+          !touchesOuterEdge &&
+          Math.abs(p.lx - cx) <= Math.max(0.35, padSpanX * 0.22) &&
+          Math.abs(p.ly - cy) <= Math.max(0.35, padSpanY * 0.22) &&
           (p.area >= Math.max(0.6, medianArea * 2.8) || p.area >= padSpanX * padSpanY * 0.14);
-        if (nearCenter && isLarge) {
-          hasLargeCenterPad = true;
-          centerPadSize = { w: p.w, h: p.h };
+
+        if (isLargeCenterOnly || strictlyInterior) {
+          interiorAreaSum += p.area;
+          if (isLargeCenterOnly || interiorAreaSum >= 0.45) {
+            hasLargeCenterPad = true;
+            if (!centerPadSize || p.area > centerPadSize.w * centerPadSize.h) {
+              centerPadSize = { w: p.w, h: p.h };
+            }
+          }
         } else {
           peripheral.push(p);
         }
       }
 
-      // Classify peripheral pads into 4 edges
-      const edgeCounts = { left: 0, right: 0, top: 0, bottom: 0 };
-      const edgeAreas: Record<BoardEdge, number[]> = { left: [], right: [], top: [], bottom: [] };
-      const halfX = Math.max(0.25, padSpanX * 0.5);
-      const halfY = Math.max(0.25, padSpanY * 0.5);
+      // --- Robust Cluster & Band Analysis (immune to ESOP-8 windowpanes & rectangular pads!) ---
+      const clustersX = countClusters(peripheral.map((p) => p.lx), 0.35);
+      const clustersY = countClusters(peripheral.map((p) => p.ly), 0.35);
 
-      for (const p of peripheral) {
-        const nx = (p.lx - padCenterOffsetX) / halfX;
-        const ny = (p.ly - padCenterOffsetY) / halfY;
-        if (Math.max(Math.abs(nx), Math.abs(ny)) < 0.45) continue;
-        if (Math.abs(nx) >= Math.abs(ny)) {
-          const edge: BoardEdge = nx < 0 ? 'left' : 'right';
-          edgeCounts[edge]++;
-          edgeAreas[edge].push(p.area);
-        } else {
-          const edge: BoardEdge = ny < 0 ? 'bottom' : 'top';
-          edgeCounts[edge]++;
-          edgeAreas[edge].push(p.area);
-        }
-      }
-
-      // Detect asymmetric large tab (PowerPAK / PDFN5x6 / TO-252 / SOT-223 / SOT-89)
-      let asymmetricTabSide: BoardEdge | null = null;
-      const pairs: Array<[BoardEdge, BoardEdge]> = [
-        ['top', 'bottom'],
-        ['bottom', 'top'],
-        ['left', 'right'],
-        ['right', 'left'],
-      ];
-      for (const [tabEdge, pinEdge] of pairs) {
-        const tCount = edgeCounts[tabEdge];
-        const pCount = edgeCounts[pinEdge];
-        if (tCount >= 1 && tCount <= 2 && pCount >= 2) {
-          const tabMax = Math.max(...edgeAreas[tabEdge]);
-          const pinAreas = [...edgeAreas[pinEdge]].sort((a, b) => a - b);
-          const pinMed = pinAreas[Math.floor(pinAreas.length * 0.5)] || 0.05;
-          if (tabMax >= pinMed * 2.1) {
-            asymmetricTabSide = tabEdge;
-            break;
-          }
-        }
-      }
-
-      // Resolve lead axis: 4-sided vs 2-sided ('X' = leads on left/right, 'Y' = leads on top/bottom)
-      let leadAxis: 'X' | 'Y' | 'BOTH' | null = null;
-      const minAll4 = Math.min(
-        edgeCounts.left,
-        edgeCounts.right,
-        edgeCounts.top,
-        edgeCounts.bottom
+      const midBandX = peripheral.filter(
+        (p) => Math.abs(p.lx - cx) < halfX * 0.45 && Math.abs(p.ly - cy) > halfY * 0.45
       );
-      if (minAll4 >= 2) {
-        leadAxis = 'BOTH';
-      } else if (peripheral.length >= 2) {
-        const lr = edgeCounts.left + edgeCounts.right;
-        const tb = edgeCounts.top + edgeCounts.bottom;
-        if (lr >= 2 && lr > tb * 1.8) {
+      const midBandY = peripheral.filter(
+        (p) => Math.abs(p.ly - cy) < halfY * 0.45 && Math.abs(p.lx - cx) > halfX * 0.45
+      );
+
+      let leadAxis: 'X' | 'Y' | 'BOTH' | null = null;
+      if (clustersX === 2 && clustersY >= 2 && clustersY > clustersX) {
+        leadAxis = 'X';
+      } else if (clustersY === 2 && clustersX >= 2 && clustersX > clustersY) {
+        leadAxis = 'Y';
+      } else if (clustersX === 2 && clustersY === 2 && peripheral.length >= 3) {
+        const avgW = peripheral.reduce((s, p) => s + p.w, 0) / peripheral.length;
+        const avgH = peripheral.reduce((s, p) => s + p.h, 0) / peripheral.length;
+        if (Math.abs(avgW - avgH) > 0.15) {
+          leadAxis = avgW > avgH ? 'X' : 'Y';
+        } else {
+          leadAxis = padSpanX >= padSpanY ? 'X' : 'Y';
+        }
+      } else if (clustersX >= 3 && clustersY >= 3) {
+        const hasTop = midBandX.some((p) => p.ly > cy);
+        const hasBot = midBandX.some((p) => p.ly < cy);
+        const hasRight = midBandY.some((p) => p.lx > cx);
+        const hasLeft = midBandY.some((p) => p.lx < cx);
+        if (hasTop && hasBot && hasLeft && hasRight) {
+          leadAxis = 'BOTH';
+        } else if ((hasLeft || hasRight) && !(hasTop && hasBot)) {
           leadAxis = 'X';
-        } else if (tb >= 2 && tb > lr * 1.8) {
+        } else if ((hasTop || hasBot) && !(hasLeft && hasRight)) {
           leadAxis = 'Y';
         } else {
-          // Bimodal cluster test on peripheral coordinates
-          const cxCount = countClusters(peripheral.map((p) => p.lx), 0.25);
-          const cyCount = countClusters(peripheral.map((p) => p.ly), 0.25);
-          if (cxCount === 2 && cyCount >= 2 && cyCount > cxCount) leadAxis = 'X';
-          else if (cyCount === 2 && cxCount >= 2 && cxCount > cyCount) leadAxis = 'Y';
-          else if (cxCount === 2 && cyCount === 2 && peripheral.length === 4) {
-            leadAxis = padSpanX >= padSpanY ? 'X' : 'Y';
+          leadAxis = 'BOTH';
+        }
+      }
+
+      // Compute clean per-edge counts using resolved axis when 2-sided
+      const edgeCounts = { left: 0, right: 0, top: 0, bottom: 0 };
+      if (leadAxis === 'X') {
+        for (const p of peripheral) {
+          edgeCounts[p.lx < cx ? 'left' : 'right']++;
+        }
+      } else if (leadAxis === 'Y') {
+        for (const p of peripheral) {
+          edgeCounts[p.ly < cy ? 'bottom' : 'top']++;
+        }
+      } else {
+        for (const p of peripheral) {
+          const nx = (p.lx - cx) / halfX;
+          const ny = (p.ly - cy) / halfY;
+          if (Math.max(Math.abs(nx), Math.abs(ny)) < 0.42) continue;
+          if (Math.abs(nx) >= Math.abs(ny)) {
+            edgeCounts[nx < 0 ? 'left' : 'right']++;
+          } else {
+            edgeCounts[ny < 0 ? 'bottom' : 'top']++;
           }
         }
+      }
+
+      // Detect asymmetric large tab (SOT-223 / AMS1117, SOT-89, TO-252, PDFN5x6) & fewer-pin side (SOT-23-3, SOT-23-5)
+      let asymmetricTabSide: BoardEdge | null = null;
+      let fewPinSide: BoardEdge | null = null;
+
+      const checkOpposite = (
+        aEdge: BoardEdge,
+        bEdge: BoardEdge,
+        aPads: LocalPadSample[],
+        bPads: LocalPadSample[]
+      ): void => {
+        // Case 1: One-sided pins with large center/drain pad on opposite side (PDFN5x6 / TO-252 fallback)
+        if (!asymmetricTabSide && hasLargeCenterPad) {
+          if (aPads.length === 0 && bPads.length >= 2) {
+            asymmetricTabSide = aEdge;
+            return;
+          }
+          if (bPads.length === 0 && aPads.length >= 2) {
+            asymmetricTabSide = bEdge;
+            return;
+          }
+        }
+        if (aPads.length === 0 || bPads.length === 0) return;
+
+        const aMax = Math.max(...aPads.map((p) => p.area));
+        const bMax = Math.max(...bPads.map((p) => p.area));
+        const aSum = aPads.reduce((s, p) => s + p.area, 0);
+        const bSum = bPads.reduce((s, p) => s + p.area, 0);
+        const aAreas = aPads.map((p) => p.area).sort((u, v) => u - v);
+        const bAreas = bPads.map((p) => p.area).sort((u, v) => u - v);
+        const aMed = aAreas[Math.floor(aAreas.length * 0.5)] || 0.05;
+        const bMed = bAreas[Math.floor(bAreas.length * 0.5)] || 0.05;
+
+        if (!asymmetricTabSide) {
+          if (
+            (aPads.length <= 2 && bPads.length >= 2 && aMax >= bMed * 1.6) ||
+            (aPads.length <= bPads.length && bPads.length >= 2 && aSum >= bSum * 1.75 && aMax >= bMed * 1.5)
+          ) {
+            asymmetricTabSide = aEdge;
+          } else if (
+            (bPads.length <= 2 && aPads.length >= 2 && bMax >= aMed * 1.6) ||
+            (bPads.length <= aPads.length && aPads.length >= 2 && bSum >= aSum * 1.75 && bMax >= aMed * 1.5)
+          ) {
+            asymmetricTabSide = bEdge;
+          }
+        }
+        if (!fewPinSide) {
+          if (aPads.length < bPads.length && aPads.length >= 1 && bPads.length >= 2) {
+            fewPinSide = aEdge;
+          } else if (bPads.length < aPads.length && bPads.length >= 1 && aPads.length >= 2) {
+            fewPinSide = bEdge;
+          }
+        }
+      };
+
+      // Assign each peripheral pad to left/right and bottom/top using edge reach for large drain tabs
+      // (a PDFN5x6 drain pad spans far toward minY/maxY even if its center is only 0.1*halfY from cy!)
+      const leftPads = peripheral.filter(
+        (p) => p.lx < cx - halfX * 0.14 || (p.lx - p.w * 0.5 <= minX + edgeMargin && p.lx + p.w * 0.5 < maxX - halfX * 0.35)
+      );
+      const rightPads = peripheral.filter(
+        (p) => p.lx > cx + halfX * 0.14 || (p.lx + p.w * 0.5 >= maxX - edgeMargin && p.lx - p.w * 0.5 > minX + halfX * 0.35)
+      );
+      const botPads = peripheral.filter(
+        (p) => p.ly < cy - halfY * 0.14 || (p.ly - p.h * 0.5 <= minY + edgeMargin && p.ly + p.h * 0.5 < maxY - halfY * 0.35)
+      );
+      const topPads = peripheral.filter(
+        (p) => p.ly > cy + halfY * 0.14 || (p.ly + p.h * 0.5 >= maxY - edgeMargin && p.ly - p.h * 0.5 > minY + halfY * 0.35)
+      );
+
+      if (leadAxis === 'X') {
+        checkOpposite('left', 'right', leftPads, rightPads);
+      } else if (leadAxis === 'Y') {
+        checkOpposite('bottom', 'top', botPads, topPads);
+      } else {
+        checkOpposite('left', 'right', leftPads, rightPads);
+        checkOpposite('bottom', 'top', botPads, topPads);
+      }
+
+      // Detect padless edge on 3-sided RF modules (ESP32-WROOM / ESP32-S3-MINI antenna end)
+      let padlessEdge: BoardEdge | null = null;
+      if (peripheral.length >= 10) {
+        const outerLeft = peripheral.filter((p) => p.lx < cx - halfX * 0.65).length;
+        const outerRight = peripheral.filter((p) => p.lx > cx + halfX * 0.65).length;
+        const outerBot = peripheral.filter((p) => p.ly < cy - halfY * 0.65).length;
+        const outerTop = peripheral.filter((p) => p.ly > cy + halfY * 0.65).length;
+        const edgesArr: Array<[BoardEdge, number]> = [
+          ['left', outerLeft],
+          ['right', outerRight],
+          ['bottom', outerBot],
+          ['top', outerTop],
+        ];
+        edgesArr.sort((a, b) => a[1] - b[1]);
+        if (edgesArr[0][1] <= 1 && edgesArr[1][1] >= 3) {
+          padlessEdge = edgesArr[0][0];
+        }
+      }
+
+      // Silkscreen perpendicular cathode-bar bias along X and Y for 2-pin diodes
+      let silkBiasX: -1 | 0 | 1 = 0;
+      let silkBiasY: -1 | 0 | 1 = 0;
+      if (silkPts.length > 0 && peripheral.length <= 4 && padSpanX <= 11 && padSpanY <= 11) {
+        const rSilk = Math.max(halfX, halfY) + 1.1;
+        const ix0 = Math.floor((item.x - rSilk) / cellSize);
+        const ix1 = Math.floor((item.x + rSilk) / cellSize);
+        const iy0 = Math.floor((item.y - rSilk) / cellSize);
+        const iy1 = Math.floor((item.y + rSilk) / cellSize);
+        let negX = 0;
+        let posX = 0;
+        let negY = 0;
+        let posY = 0;
+        const boundX = halfX + 0.85;
+        const boundY = halfY + 0.85;
+        for (let ix = ix0; ix <= ix1; ix++) {
+          for (let iy = iy0; iy <= iy1; iy++) {
+            const bucket = silkGrid.get(cellKey(ix, iy));
+            if (!bucket) continue;
+            for (const sIdx of bucket) {
+              const sp = silkPts[sIdx];
+              const dx = sp.x - item.x;
+              const dy = sp.y - item.y;
+              const slx = dx * cb.cos - dy * cb.sin;
+              const sly = dx * cb.sin + dy * cb.cos;
+              if (Math.abs(slx) > boundX || Math.abs(sly) > boundY) continue;
+
+              // Transform stroke unit vector into local frame to boost perpendicular cathode bars by 3x
+              const lux = sp.ux * cb.cos - sp.uy * cb.sin;
+              const luy = sp.ux * cb.sin + sp.uy * cb.cos;
+              const wPerpX = sp.isFill ? sp.weight * 3 : sp.weight * (Math.abs(luy) > Math.abs(lux) * 1.4 ? 3.0 : 1.0);
+              const wPerpY = sp.isFill ? sp.weight * 3 : sp.weight * (Math.abs(lux) > Math.abs(luy) * 1.4 ? 3.0 : 1.0);
+
+              if (slx < -0.25) negX += wPerpX;
+              else if (slx > 0.25) posX += wPerpX;
+              if (sly < -0.25) negY += wPerpY;
+              else if (sly > 0.25) posY += wPerpY;
+            }
+          }
+        }
+        if (negX > posX * 1.32 && negX - posX > 0.5) silkBiasX = -1;
+        else if (posX > negX * 1.32 && posX - negX > 0.5) silkBiasX = 1;
+        if (negY > posY * 1.32 && negY - posY > 0.5) silkBiasY = -1;
+        else if (posY > negY * 1.32 && posY - negY > 0.5) silkBiasY = 1;
       }
 
       const sourceQuality =
@@ -715,11 +937,16 @@ export function analyzeProjectPadGeometry(
         padSpanY,
         padCenterOffsetX,
         padCenterOffsetY,
+        padBounds: { minX, maxX, minY, maxY },
         edgeCounts,
         hasLargeCenterPad,
         centerPadSize,
         asymmetricTabSide,
+        fewPinSide,
+        padlessEdge,
         leadAxis,
+        silkBiasX,
+        silkBiasY,
         localBoardEdge,
         nearestBoardEdgeDist,
         localPads: samples,

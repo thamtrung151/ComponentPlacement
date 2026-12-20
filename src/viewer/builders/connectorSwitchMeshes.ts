@@ -92,45 +92,49 @@ export function buildConnectorOrSwitchMesh(
       const sub = new THREE.Group();
       sub.rotation.z = edgeToRotZ(spec.frontEdge);
 
+      const inner = new THREE.Group();
+      inner.position.y = spec.edgeShift ?? 0;
+
       const sW = 8.94;
       const sD = 7.35;
       const sH = 3.22;
       const outer = makeRoundedRectShape(sW, sH, sH * 0.46);
       outer.holes.push(makeRoundedRectHole(sW - 0.65, sH - 0.65, (sH - 0.65) * 0.46));
       // Extrude along Z then rotate so open front faces -Y
-      const shellGeo = new THREE.ExtrudeGeometry(outer, { depth: sD * 0.88, bevelEnabled: false });
+      const shellGeo = new THREE.ExtrudeGeometry(outer, { depth: sD * 0.92, bevelEnabled: false });
       shellGeo.rotateX(Math.PI * 0.5);
       const shell = new THREE.Mesh(shellGeo, pal.steel);
       shell.position.set(0, sD * 0.44, sH * 0.5);
-      sub.add(shell);
+      inner.add(shell);
 
-      // Dark rear closure wall + inner dark cavity backdrop
-      const backWall = new THREE.Mesh(new THREE.BoxGeometry(sW - 0.3, 0.85, sH - 0.3), pal.steel);
-      backWall.position.set(0, sD * 0.46, sH * 0.5);
+      // Rear metallic closure wall + inner dark cavity backdrop
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(sW - 0.3, 0.55, sH - 0.3), pal.steel);
+      backWall.position.set(0, sD * 0.42, sH * 0.5);
       const innerBack = new THREE.Mesh(new THREE.BoxGeometry(sW - 0.72, 0.25, sH - 0.72), pal.cavityDark);
-      innerBack.position.set(0, sD * 0.34, sH * 0.5);
-      sub.add(backWall, innerBack);
+      innerBack.position.set(0, sD * 0.32, sH * 0.5);
+      inner.add(backWall, innerBack);
 
       // Horizontal central contact tongue with subtle gold contact strip
       const tongue = new THREE.Mesh(new THREE.BoxGeometry(6.65, 4.6, 0.68), pal.epoxyDark);
-      tongue.position.set(0, 0.1, sH * 0.5);
+      tongue.position.set(0, 0.0, sH * 0.5);
       const contacts = new THREE.Mesh(new THREE.BoxGeometry(5.8, 3.8, 0.74), pal.gold);
-      contacts.position.set(0, -0.1, sH * 0.5);
-      sub.add(tongue, contacts);
+      contacts.position.set(0, -0.2, sH * 0.5);
+      inner.add(tongue, contacts);
 
       // 4 side shield tabs + rear SMD pin row
       const tabGeo = new THREE.BoxGeometry(0.42, 1.3, 0.65);
       for (const sx of [-1, 1]) {
-        for (const sy of [-0.28, 0.28]) {
+        for (const sy of [-0.24, 0.24]) {
           const tab = new THREE.Mesh(tabGeo, pal.steel);
           tab.position.set(sx * (sW * 0.5 + 0.08), sy * sD, 0.32);
-          sub.add(tab);
+          inner.add(tab);
         }
       }
-      const pinRow = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.55, 0.22), pal.gold);
-      pinRow.position.set(0, sD * 0.5 + 0.1, 0.11);
-      sub.add(pinRow);
+      const pinRow = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.45, 0.2), pal.silver);
+      pinRow.position.set(0, sD * 0.48, 0.1);
+      inner.add(pinRow);
 
+      sub.add(inner);
       group.add(sub);
       return true;
     }
@@ -140,6 +144,9 @@ export function buildConnectorOrSwitchMesh(
     case 'usb_a': {
       const sub = new THREE.Group();
       sub.rotation.z = edgeToRotZ(spec.frontEdge);
+
+      const inner = new THREE.Group();
+      inner.position.y = spec.edgeShift ?? 0;
 
       const sideways = spec.frontEdge === 'left' || spec.frontEdge === 'right';
       const sW = sideways ? W : L;
@@ -152,11 +159,11 @@ export function buildConnectorOrSwitchMesh(
       shellGeo.rotateX(Math.PI * 0.5);
       const shell = new THREE.Mesh(shellGeo, pal.steel);
       shell.position.set(0, sD * 0.5, H * 0.5);
-      sub.add(shell);
+      inner.add(shell);
 
       const back = new THREE.Mesh(new THREE.BoxGeometry(sW - 0.2, 0.5, H - 0.2), pal.cavityDark);
       back.position.set(0, sD * 0.44, H * 0.5);
-      sub.add(back);
+      inner.add(back);
 
       const tongueColor =
         spec.style === 'usb_a'
@@ -171,8 +178,9 @@ export function buildConnectorOrSwitchMesh(
         pal.make(tongueColor, 0.48, 0.05)
       );
       tongue.position.set(0, 0.15, spec.style === 'usb_a' ? H * 0.64 : H * 0.52);
-      sub.add(tongue);
+      inner.add(tongue);
 
+      sub.add(inner);
       group.add(sub);
       return true;
     }
@@ -363,56 +371,78 @@ export function buildConnectorOrSwitchMesh(
     // =========================================================================
     case 'jst_v':
     case 'jst_ra': {
-      const ivoryMat = pal.make(0xe8e5dc, 0.52, 0.03);
+      const ivoryMat = pal.make(0xf0eee8, 0.46, 0.02);
       const n = spec.cols ?? Math.max(2, item.pins);
       const pitch = spec.pitch ?? 1.25;
       const alongX = L >= W;
       const jL = alongX ? L : W;
       const jW = alongX ? W : L;
-      const wall = Math.max(0.42, Math.min(0.8, jW * 0.15));
+      const wall = Math.max(0.42, Math.min(0.85, jW * 0.15));
 
       const sub = new THREE.Group();
       if (!alongX) sub.rotation.z = Math.PI * 0.5;
 
+      const addCleanMesh = (mesh: THREE.Mesh): void => {
+        // Let white nylon walls cast a grounded shadow onto the PCB, but never self-shadow the hollow interior black
+        mesh.userData.noShadowReceive = true;
+        sub.add(mesh);
+      };
+
       if (spec.style === 'jst_v') {
-        // Hollow 4-wall vertical shroud opening up (+Z)
-        const base = new THREE.Mesh(new THREE.BoxGeometry(jL, jW, H * 0.26), ivoryMat);
-        base.position.set(0, 0, H * 0.13);
+        // Molded single-piece bright ivory PA66 nylon vertical shroud (NO black cavity floor!)
+        const base = new THREE.Mesh(new THREE.BoxGeometry(jL, jW, H * 0.24), ivoryMat);
+        base.position.set(0, 0, H * 0.12);
         const back = new THREE.Mesh(new THREE.BoxGeometry(jL, wall, H), ivoryMat);
         back.position.set(0, jW * 0.5 - wall * 0.5, H * 0.5);
-        const front = new THREE.Mesh(new THREE.BoxGeometry(jL, wall, H * 0.86), ivoryMat);
-        front.position.set(0, -jW * 0.5 + wall * 0.5, H * 0.43);
+        // Keyed front wall slightly lower with center polarization slot look
+        const front = new THREE.Mesh(new THREE.BoxGeometry(jL, wall, H * 0.84), ivoryMat);
+        front.position.set(0, -jW * 0.5 + wall * 0.5, H * 0.42);
         const endGeo = new THREE.BoxGeometry(wall, jW, H);
         const left = new THREE.Mesh(endGeo, ivoryMat);
         left.position.set(-jL * 0.5 + wall * 0.5, 0, H * 0.5);
         const right = new THREE.Mesh(endGeo, ivoryMat);
         right.position.set(jL * 0.5 - wall * 0.5, 0, H * 0.5);
-        const floor = new THREE.Mesh(new THREE.BoxGeometry(jL - wall * 2, jW - wall * 2, 0.1), pal.cavityDark);
-        floor.position.set(0, 0, H * 0.27);
-        sub.add(base, back, front, left, right, floor);
+        addCleanMesh(base);
+        addCleanMesh(back);
+        addCleanMesh(front);
+        addCleanMesh(left);
+        addCleanMesh(right);
 
-        const pinW = Math.min(0.55, Math.max(0.24, pitch * 0.26));
+        // Bright tin-plated silver square header pins (matches real JST-XH / PH / GH pins)
+        const pinW = Math.min(0.64, Math.max(0.26, pitch * 0.26));
         const pinGeo = new THREE.BoxGeometry(pinW, pinW, H * 0.72);
         for (let i = 0; i < n; i++) {
           const px = (i - (n - 1) * 0.5) * pitch;
-          const pin = new THREE.Mesh(pinGeo, pal.gold);
-          pin.position.set(px, 0, H * 0.46);
-          sub.add(pin);
+          const pin = new THREE.Mesh(pinGeo, pal.silver);
+          pin.position.set(px, 0, H * 0.48);
+          addCleanMesh(pin);
         }
       } else {
-        // Right-angle side-entry shroud opening toward -Y
-        const box = new THREE.Mesh(new THREE.BoxGeometry(jL, jW, H), ivoryMat);
-        box.position.set(0, 0, H * 0.5);
-        const slot = new THREE.Mesh(new THREE.BoxGeometry(jL - wall * 2.2, 0.45, H - wall * 2), pal.cavityDark);
-        slot.position.set(0, -jW * 0.5 + 0.1, H * 0.5);
-        sub.add(box, slot);
-        const pinW = Math.min(0.5, Math.max(0.22, pitch * 0.26));
-        const pinGeo = new THREE.BoxGeometry(pinW, jW * 0.4, pinW);
+        // Right-angle side-entry hollow white shroud opening toward -Y
+        const backWall = new THREE.Mesh(new THREE.BoxGeometry(jL, jW * 0.26, H), ivoryMat);
+        backWall.position.set(0, jW * 0.37, H * 0.5);
+        const botWall = new THREE.Mesh(new THREE.BoxGeometry(jL, jW, wall), ivoryMat);
+        botWall.position.set(0, 0, wall * 0.5);
+        const topWall = new THREE.Mesh(new THREE.BoxGeometry(jL, jW, wall), ivoryMat);
+        topWall.position.set(0, 0, H - wall * 0.5);
+        const sideGeo = new THREE.BoxGeometry(wall, jW, H);
+        const left = new THREE.Mesh(sideGeo, ivoryMat);
+        left.position.set(-jL * 0.5 + wall * 0.5, 0, H * 0.5);
+        const right = new THREE.Mesh(sideGeo, ivoryMat);
+        right.position.set(jL * 0.5 - wall * 0.5, 0, H * 0.5);
+        addCleanMesh(backWall);
+        addCleanMesh(botWall);
+        addCleanMesh(topWall);
+        addCleanMesh(left);
+        addCleanMesh(right);
+
+        const pinW = Math.min(0.62, Math.max(0.24, pitch * 0.26));
+        const pinGeo = new THREE.BoxGeometry(pinW, jW * 0.68, pinW);
         for (let i = 0; i < n; i++) {
           const px = (i - (n - 1) * 0.5) * pitch;
-          const pin = new THREE.Mesh(pinGeo, pal.gold);
-          pin.position.set(px, -jW * 0.35, H * 0.48);
-          sub.add(pin);
+          const pin = new THREE.Mesh(pinGeo, pal.silver);
+          pin.position.set(px, -jW * 0.08, H * 0.48);
+          addCleanMesh(pin);
         }
       }
       group.add(sub);

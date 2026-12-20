@@ -378,106 +378,139 @@ export function buildSemiOrIcMesh(
     // DIODES & BRIDGE RECTIFIERS
     // =========================================================================
     case 'diode_sod': {
-      const span = spec.leadSpan ?? L + 0.8;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(L, W, H * 0.88), pal.epoxyDark);
+      const vertical = spec.leadAxis === 'Y';
+      const dL = vertical ? W : L;
+      const dW = vertical ? L : W;
+      const span = spec.leadSpan ?? dL + 0.8;
+      const cSign = spec.cathodeSign ?? -1;
+
+      const sub = new THREE.Group();
+      if (vertical) sub.rotation.z = Math.PI * 0.5;
+
+      const body = new THREE.Mesh(new THREE.BoxGeometry(dL, dW, H * 0.88), pal.epoxyDark);
       body.position.set(0, 0, H * 0.08 + H * 0.44);
-      group.add(body);
+      sub.add(body);
 
       const bandMat = pal.make(0xdadfe5, 0.42, 0.15);
-      const band = new THREE.Mesh(new THREE.BoxGeometry(L * 0.16, W * 0.98, 0.04), bandMat);
-      band.position.set(-L * 0.31, 0, H * 0.97);
-      group.add(band);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(dL * 0.16, dW * 0.98, 0.04), bandMat);
+      band.position.set(cSign * dL * 0.31, 0, H * 0.97);
+      sub.add(band);
 
-      const leadLen = Math.max(0.25, (span - L) * 0.5 + 0.18);
-      const leadW = Math.max(0.25, W * 0.42);
+      const leadLen = Math.max(0.25, (span - dL) * 0.5 + 0.18);
+      const leadW = Math.max(0.25, dW * 0.42);
       const lGeo = new THREE.BoxGeometry(leadLen, leadW, Math.max(0.12, H * 0.24));
       for (const sx of [-1, 1]) {
         const lead = new THREE.Mesh(lGeo, pal.silver);
         lead.position.set(sx * (span * 0.5 - leadLen * 0.5), 0, Math.max(0.06, H * 0.12));
-        group.add(lead);
+        sub.add(lead);
       }
+      group.add(sub);
       return true;
     }
 
     case 'diode_do214': {
-      const span = spec.leadSpan ?? L + 0.7;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(L, W, H), pal.epoxyDark);
-      body.position.set(0, 0, 0.1 + H * 0.5);
-      group.add(body);
+      const vertical = spec.leadAxis === 'Y';
+      const dL = vertical ? W : L;
+      const dW = vertical ? L : W;
+      const span = spec.leadSpan ?? dL + 0.7;
+      const cSign = spec.cathodeSign ?? -1;
 
-      // Bold silver cathode band wrapping top & sides near -X
+      const sub = new THREE.Group();
+      if (vertical) sub.rotation.z = Math.PI * 0.5;
+
+      const body = new THREE.Mesh(new THREE.BoxGeometry(dL, dW, H), pal.epoxyDark);
+      body.position.set(0, 0, 0.1 + H * 0.5);
+      sub.add(body);
+
+      // Bold silver cathode band wrapping top & sides at cathodeSign end
       const bandMat = pal.make(0xd8dde4, 0.4, 0.2);
-      const band = new THREE.Mesh(new THREE.BoxGeometry(L * 0.15, W + 0.04, H * 0.65), bandMat);
-      band.position.set(-L * 0.31, 0, 0.1 + H * 0.68);
-      group.add(band);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(dL * 0.15, dW + 0.04, H * 0.65), bandMat);
+      band.position.set(cSign * dL * 0.31, 0, 0.1 + H * 0.68);
+      sub.add(band);
 
       // J-bent silver end leads tucked under body
-      const leadW = W * 0.55;
+      const leadW = dW * 0.55;
       const vertGeo = new THREE.BoxGeometry(0.24, leadW, H * 0.55);
-      const footGeo = new THREE.BoxGeometry((span - L) * 0.5 + 0.65, leadW, 0.18);
+      const footGeo = new THREE.BoxGeometry((span - dL) * 0.5 + 0.65, leadW, 0.18);
       for (const sx of [-1, 1]) {
         const v = new THREE.Mesh(vertGeo, pal.silver);
         v.position.set(sx * (span * 0.5 - 0.12), 0, H * 0.28);
         const f = new THREE.Mesh(footGeo, pal.silver);
-        f.position.set(sx * (span * 0.5 - ((span - L) * 0.5 + 0.65) * 0.5), 0, 0.09);
-        group.add(v, f);
+        f.position.set(sx * (span * 0.5 - ((span - dL) * 0.5 + 0.65) * 0.5), 0, 0.09);
+        sub.add(v, f);
       }
+      group.add(sub);
       return true;
     }
 
     case 'diode_melf': {
-      const d = spec.diameter ?? W;
-      const capLen = L * 0.16;
+      const vertical = spec.leadAxis === 'Y';
+      const dL = vertical ? W : L;
+      const d = spec.diameter ?? (vertical ? L : W);
+      const cSign = spec.cathodeSign ?? -1;
+      const capLen = dL * 0.16;
       const glassMat = pal.make(0xc0522c, 0.22, 0.12);
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.48, d * 0.48, L - capLen * 1.9, 20), glassMat);
+
+      const sub = new THREE.Group();
+      if (vertical) sub.rotation.z = Math.PI * 0.5;
+
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.48, d * 0.48, dL - capLen * 1.9, 20), glassMat);
       cyl.rotation.z = Math.PI * 0.5;
       cyl.position.set(0, 0, d * 0.5);
-      group.add(cyl);
+      sub.add(cyl);
 
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.495, d * 0.495, L * 0.12, 20), pal.cavityDark);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.495, d * 0.495, dL * 0.12, 20), pal.cavityDark);
       band.rotation.z = Math.PI * 0.5;
-      band.position.set(-L * 0.26, 0, d * 0.5);
-      group.add(band);
+      band.position.set(cSign * dL * 0.26, 0, d * 0.5);
+      sub.add(band);
 
       const capGeo = new THREE.CylinderGeometry(d * 0.5, d * 0.5, capLen, 20);
       capGeo.rotateZ(Math.PI * 0.5);
       for (const sx of [-1, 1]) {
         const cap = new THREE.Mesh(capGeo, pal.silver);
-        cap.position.set(sx * (L * 0.5 - capLen * 0.5), 0, d * 0.5);
-        group.add(cap);
+        cap.position.set(sx * (dL * 0.5 - capLen * 0.5), 0, d * 0.5);
+        sub.add(cap);
       }
+      group.add(sub);
       return true;
     }
 
     case 'diode_axial': {
-      const d = spec.diameter ?? W;
-      const pitch = spec.pitch ?? Math.max(L + 3.0, 10.16);
+      const vertical = spec.leadAxis === 'Y';
+      const dL = vertical ? W : L;
+      const d = spec.diameter ?? (vertical ? L : W);
+      const pitch = spec.pitch ?? Math.max(dL + 3.0, 10.16);
+      const cSign = spec.cathodeSign ?? -1;
       const zc = d * 0.5 + 0.15;
       const isGlass = spec.variant === 'glass';
       const bodyMat = isGlass ? pal.make(0xc45a28, 0.24, 0.1) : pal.epoxyDark;
       const bandMat = isGlass ? pal.cavityDark : pal.make(0xd8dde4, 0.35, 0.2);
 
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.5, d * 0.5, L, 20), bodyMat);
+      const sub = new THREE.Group();
+      if (vertical) sub.rotation.z = Math.PI * 0.5;
+
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.5, d * 0.5, dL, 20), bodyMat);
       cyl.rotation.z = Math.PI * 0.5;
       cyl.position.set(0, 0, zc);
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.515, d * 0.515, L * 0.15, 20), bandMat);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.515, d * 0.515, dL * 0.15, 20), bandMat);
       band.rotation.z = Math.PI * 0.5;
-      band.position.set(-L * 0.28, 0, zc);
-      group.add(cyl, band);
+      band.position.set(cSign * dL * 0.28, 0, zc);
+      sub.add(cyl, band);
 
       const wr = Math.max(0.25, d * 0.13);
-      const armLen = Math.max(0.5, pitch * 0.5 - L * 0.5);
+      const armLen = Math.max(0.5, pitch * 0.5 - dL * 0.5);
       const armGeo = new THREE.CylinderGeometry(wr, wr, armLen, 10);
       armGeo.rotateZ(Math.PI * 0.5);
       const legGeo = new THREE.CylinderGeometry(wr, wr, zc, 10);
       legGeo.rotateX(Math.PI * 0.5);
       for (const sx of [-1, 1]) {
         const arm = new THREE.Mesh(armGeo, pal.silver);
-        arm.position.set(sx * (L * 0.5 + armLen * 0.5), 0, zc);
+        arm.position.set(sx * (dL * 0.5 + armLen * 0.5), 0, zc);
         const leg = new THREE.Mesh(legGeo, pal.silver);
         leg.position.set(sx * pitch * 0.5, 0, zc * 0.5);
-        group.add(arm, leg);
+        sub.add(arm, leg);
       }
+      group.add(sub);
       return true;
     }
 
@@ -781,46 +814,79 @@ export function buildSemiOrIcMesh(
     }
 
     case 'rf_module': {
-      const alongY = W >= L;
-      const mW = alongY ? L : W;
-      const mL = alongY ? W : L;
+      const antEdge = spec.antennaEdge ?? (W >= L ? 'top' : 'right');
+      const sideways = antEdge === 'left' || antEdge === 'right';
+      const mW = sideways ? W : L;
+      const mL = sideways ? L : W;
+
+      // Rotate canonical +Y antenna axis to point directly toward spec.antennaEdge
       const sub = new THREE.Group();
-      if (!alongY) sub.rotation.z = -Math.PI * 0.5;
+      const antRot =
+        antEdge === 'top'
+          ? 0
+          : antEdge === 'bottom'
+            ? Math.PI
+            : antEdge === 'left'
+              ? Math.PI * 0.5
+              : -Math.PI * 0.5;
+      sub.rotation.z = antRot;
 
-      // Dark carrier PCB base
-      const pcb = new THREE.Mesh(new THREE.BoxGeometry(mW, mL, 0.8), pal.epoxyDark);
+      const inner = new THREE.Group();
+      inner.position.y = spec.edgeShift ?? 0;
+
+      // Dark green-black carrier PCB substrate
+      const carrierMat = pal.make(0x1b2b22, 0.54, 0.06);
+      const pcb = new THREE.Mesh(new THREE.BoxGeometry(mW, mL, 0.8), carrierMat);
       pcb.position.set(0, 0, 0.4);
-      sub.add(pcb);
+      inner.add(pcb);
 
-      // Brushed metal RF shield can covering lower ~70%
-      const shieldL = spec.variant === 'ra02' ? mL * 0.88 : mL * 0.68;
-      const shield = new THREE.Mesh(new THREE.BoxGeometry(mW * 0.88, shieldL, H - 0.8), pal.steel);
-      shield.position.set(0, -mL * 0.5 + shieldL * 0.5 + 0.8, 0.8 + (H - 0.8) * 0.5);
-      sub.add(shield);
+      // Brushed stainless steel RF shield can covering bottom ~71% (or ~88% for Ra-02 / external antenna)
+      const hasPcbAnt = spec.variant !== 'ra02' && spec.variant !== 'ext_ant';
+      const shieldL = hasPcbAnt ? mL * 0.71 : mL * 0.88;
+      const shieldH = Math.max(1.2, H - 0.8);
+      const shield = new THREE.Mesh(new THREE.BoxGeometry(mW * 0.9, shieldL, shieldH), pal.steel);
+      shield.position.set(0, -mL * 0.5 + shieldL * 0.5 + 0.55, 0.8 + shieldH * 0.5);
+      inner.add(shield);
 
-      // PCB meander gold antenna on unshielded +Y end (or tiny brass IPEX socket for Ra-02)
-      if (spec.variant !== 'ra02') {
-        const antY = mL * 0.5 - mL * 0.13;
-        const barGeo = new THREE.BoxGeometry(mW * 0.65, 0.55, 0.05);
-        for (const dy of [-1.2, 0, 1.2]) {
+      // PCB meander gold antenna on unshielded +Y end
+      if (hasPcbAnt) {
+        const antBaseY = -mL * 0.5 + shieldL + 1.1;
+        const antSpan = Math.max(2.0, mL * 0.5 - antBaseY - 0.6);
+        const barGeo = new THREE.BoxGeometry(mW * 0.66, 0.48, 0.05);
+        for (const f of [0.18, 0.52, 0.86]) {
           const bar = new THREE.Mesh(barGeo, pal.gold);
-          bar.position.set(0, antY + dy, 0.82);
-          sub.add(bar);
+          bar.position.set(0, antBaseY + antSpan * f, 0.825);
+          inner.add(bar);
         }
+        const sideConnGeo = new THREE.BoxGeometry(0.48, antSpan * 0.36, 0.05);
+        const c1 = new THREE.Mesh(sideConnGeo, pal.gold);
+        c1.position.set(mW * 0.31, antBaseY + antSpan * 0.35, 0.825);
+        const c2 = new THREE.Mesh(sideConnGeo, pal.gold);
+        c2.position.set(-mW * 0.31, antBaseY + antSpan * 0.69, 0.825);
+        inner.add(c1, c2);
       }
 
-      // Castellated gold edge pads along left/right sides
-      const padCount = 12;
-      const cGeo = new THREE.BoxGeometry(0.45, 0.7, 0.78);
-      for (let i = 0; i < padCount; i++) {
-        const py = -mL * 0.44 + (i / (padCount - 1)) * (shieldL * 0.95);
+      // Castellated gold edge pads along left, right, and bottom (-Y) edges
+      const sidePadCount = Math.max(8, Math.min(14, Math.round(shieldL / 1.25)));
+      const cSideGeo = new THREE.BoxGeometry(0.42, 0.58, 0.78);
+      for (let i = 0; i < sidePadCount; i++) {
+        const py = -mL * 0.45 + (i / (sidePadCount - 1)) * (shieldL * 0.96);
         for (const sx of [-1, 1]) {
-          const c = new THREE.Mesh(cGeo, pal.gold);
-          c.position.set(sx * (mW * 0.5 - 0.12), py, 0.4);
-          sub.add(c);
+          const c = new THREE.Mesh(cSideGeo, pal.gold);
+          c.position.set(sx * (mW * 0.5 - 0.1), py, 0.4);
+          inner.add(c);
         }
       }
+      const botPadCount = Math.max(6, Math.min(12, Math.round(mW / 1.35)));
+      const cBotGeo = new THREE.BoxGeometry(0.58, 0.42, 0.78);
+      for (let i = 0; i < botPadCount; i++) {
+        const px = ((i / (botPadCount - 1)) - 0.5) * (mW * 0.78);
+        const c = new THREE.Mesh(cBotGeo, pal.gold);
+        c.position.set(px, -mL * 0.5 + 0.1, 0.4);
+        inner.add(c);
+      }
 
+      sub.add(inner);
       group.add(sub);
       return true;
     }
