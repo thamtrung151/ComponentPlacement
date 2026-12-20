@@ -224,20 +224,20 @@ export function buildComponentMesh(
     }
   });
 
-  // Compute any local XY shift applied by edge-aligned USB receptacles or RF antenna modules
-  let shiftX = 0;
-  let shiftY = 0;
+  // Compute any local XY shift applied by edge-aligned USB receptacles, RF modules, or PTH-centered connectors
+  let shiftX = spec.offsetX ?? 0;
+  let shiftY = spec.offsetY ?? 0;
   if (spec.edgeShift) {
     if (spec.style === 'rf_module' && spec.antennaEdge) {
-      if (spec.antennaEdge === 'top') shiftY = spec.edgeShift;
-      else if (spec.antennaEdge === 'bottom') shiftY = -spec.edgeShift;
-      else if (spec.antennaEdge === 'left') shiftX = -spec.edgeShift;
-      else if (spec.antennaEdge === 'right') shiftX = spec.edgeShift;
+      if (spec.antennaEdge === 'top') shiftY += spec.edgeShift;
+      else if (spec.antennaEdge === 'bottom') shiftY -= spec.edgeShift;
+      else if (spec.antennaEdge === 'left') shiftX -= spec.edgeShift;
+      else if (spec.antennaEdge === 'right') shiftX += spec.edgeShift;
     } else if (spec.frontEdge) {
-      if (spec.frontEdge === 'bottom') shiftY = spec.edgeShift;
-      else if (spec.frontEdge === 'top') shiftY = -spec.edgeShift;
-      else if (spec.frontEdge === 'right') shiftX = -spec.edgeShift;
-      else if (spec.frontEdge === 'left') shiftX = spec.edgeShift;
+      if (spec.frontEdge === 'bottom') shiftY += spec.edgeShift;
+      else if (spec.frontEdge === 'top') shiftY -= spec.edgeShift;
+      else if (spec.frontEdge === 'right') shiftX -= spec.edgeShift;
+      else if (spec.frontEdge === 'left') shiftX += spec.edgeShift;
     }
   }
 

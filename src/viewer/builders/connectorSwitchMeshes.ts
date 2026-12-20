@@ -335,6 +335,7 @@ export function buildConnectorOrSwitchMesh(
       const tbMat = pal.make(spec.variant === 'blue' ? 0x1c5699 : 0x1f6f43, 0.48, 0.05);
 
       const sub = new THREE.Group();
+      sub.position.set(spec.offsetX ?? 0, spec.offsetY ?? 0, 0);
       if (!alongX) sub.rotation.z = Math.PI * 0.5;
 
       const block = new THREE.Mesh(new THREE.BoxGeometry(tL, tW, H), tbMat);
@@ -380,6 +381,7 @@ export function buildConnectorOrSwitchMesh(
       const wall = Math.max(0.42, Math.min(0.85, jW * 0.15));
 
       const sub = new THREE.Group();
+      sub.position.set(spec.offsetX ?? 0, spec.offsetY ?? 0, 0);
       if (!alongX) sub.rotation.z = Math.PI * 0.5;
 
       const addCleanMesh = (mesh: THREE.Mesh): void => {
@@ -466,6 +468,7 @@ export function buildConnectorOrSwitchMesh(
       const isRa = spec.style === 'pin_header_ra' || spec.style === 'pin_socket_ra';
 
       const sub = new THREE.Group();
+      sub.position.set(spec.offsetX ?? 0, spec.offsetY ?? 0, 0);
       if (!alongX) sub.rotation.z = Math.PI * 0.5;
 
       const pinSq = pitch <= 1.3 ? 0.38 : pitch <= 2.1 ? 0.5 : 0.64;
@@ -530,6 +533,7 @@ export function buildConnectorOrSwitchMesh(
       const fL = alongX ? L : W;
       const fW = alongX ? W : L;
       const sub = new THREE.Group();
+      sub.position.set(spec.offsetX ?? 0, spec.offsetY ?? 0, 0);
       if (!alongX) sub.rotation.z = Math.PI * 0.5;
 
       const body = new THREE.Mesh(new THREE.BoxGeometry(fL, fW, H * 0.72), ivoryMat);
@@ -781,6 +785,7 @@ export function buildConnectorOrSwitchMesh(
       const whiteMat = pal.make(0xf0f0ec, 0.42, 0.04);
 
       const sub = new THREE.Group();
+      sub.position.set(spec.offsetX ?? 0, spec.offsetY ?? 0, 0);
       if (!alongX) sub.rotation.z = Math.PI * 0.5;
 
       const body = new THREE.Mesh(new THREE.BoxGeometry(dL, dW, H), redMat);

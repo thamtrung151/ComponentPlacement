@@ -159,6 +159,9 @@ export interface ComponentSpec {
   cathodeSign?: 1 | -1;
   /** Local forward offset (mm) for edge-aligned USB receptacles (negative = toward -Y edge) or RF modules (positive = toward +Y antenna). */
   edgeShift?: number;
+  /** Local XY translation (mm) to align THT connector pin rows directly over their Excellon PTH holes. */
+  offsetX?: number;
+  offsetY?: number;
   /** Optional diameter (for cylindrical caps, buzzers, LEDs, radial inductors, coin cells). */
   diameter?: number;
   /** Has exposed thermal center pad. */
@@ -243,6 +246,21 @@ function resolve2SideLeadAxis(
     return padMetrics.leadAxis;
   }
 
+  // Compare observed pad-cloud bounding box against expected (span across leads vs bodyL along row)
+  if (
+    padMetrics &&
+    padMetrics.confidence >= 0.4 &&
+    padMetrics.padSpanX > 0.5 &&
+    padMetrics.padSpanY > 0.5 &&
+    Math.abs(span - bodyL) >= 0.55
+  ) {
+    const errX = Math.abs(padMetrics.padSpanX - span) + Math.abs(padMetrics.padSpanY - bodyL);
+    const errY = Math.abs(padMetrics.padSpanX - bodyL) + Math.abs(padMetrics.padSpanY - span);
+    if (Math.abs(errX - errY) >= 0.45) {
+      return errX < errY ? 'X' : 'Y';
+    }
+  }
+
   if (item.pad1X !== undefined && item.pad1Y !== undefined) {
     const dx = item.pad1X - item.x;
     const dy = item.pad1Y - item.y;
@@ -258,7 +276,11 @@ function resolve2SideLeadAxis(
     }
   }
 
-  // IPC-7351 / KiCad default: pins along left (-X) and right (+X) edges
+  // EasyEDA standard horizontal footprints (L4.9-W3.9-P1.27-LS6.0-BL) place leads on -Y/+Y ('Y');
+  // KiCad / IPC-7351 default places leads on -X/+X ('X').
+  if (/L\d+(?:\.\d+)?[-_]W\d+(?:\.\d+)?/i.test(item.footprint)) {
+    return 'Y';
+  }
   return 'X';
 }
 
@@ -499,13 +521,32 @@ function computeRfAntennaShift(
 ): number {
   if (!padMetrics || padMetrics.padCount < 10) return 0;
   const antPivot = flipEdgeForBottom(antennaEdge, side) ?? antennaEdge;
+  const alongY = antPivot === 'top' || antPivot === 'bottom';
+  const padSpanAlong = alongY ? padMetrics.padSpanY : padMetrics.padSpanX;
+  const padCenterAlong =
+    antPivot === 'top'
+      ? padMetrics.padCenterOffsetY
+      : antPivot === 'bottom'
+        ? -padMetrics.padCenterOffsetY
+        : antPivot === 'right'
+          ? padMetrics.padCenterOffsetX
+          : -padMetrics.padCenterOffsetX;
+
+  // EasyEDA / KiCad full-body-centered RF modules ALREADY have padCenterAlong < -1.0 (pads sit in the back ~75%
+  // while CPL origin is at full module center -> shift MUST stay 0!).
+  // ONLY shift forward (> 0 toward antenna) when CPL origin was placed at the pad-area centroid
+  // (padCenterAlong ≈ 0 AND padSpanAlong is noticeably shorter than mL by the antenna overhang!).
+  if (padCenterAlong < -0.9 || padSpanAlong >= mL - 2.8) {
+    return 0;
+  }
   const pb = padMetrics.padBounds;
   let bodyCenter = 0;
   if (antPivot === 'top') bodyCenter = pb.minY + mL * 0.5;
   else if (antPivot === 'bottom') bodyCenter = -pb.maxY + mL * 0.5;
   else if (antPivot === 'right') bodyCenter = pb.minX + mL * 0.5;
   else bodyCenter = -pb.maxX + mL * 0.5;
-  return Math.max(-3.2, Math.min(3.2, bodyCenter));
+  // Never shift backwards into neighboring components behind the module
+  return Math.max(0, Math.min(3.2, bodyCenter));
 }
 
 function resolveAsymmetricTabEdge(
@@ -1122,7 +1163,22 @@ export function resolveComponentSpec(
       const l = (n - 1) * js.pitch + js.addL;
       const w = isRa ? js.h : js.w;
       const h = isRa ? js.w : js.h;
-      const oriented = alignRectWithPads(item, l, w, padMetrics);
+      let oriented = alignRectWithPads(item, l, w, padMetrics);
+      let offsetX = 0;
+      let offsetY = 0;
+      if (padMetrics && padMetrics.pthCount >= 2) {
+        // Align pin row directly along actual drilled PTH holes and center pins dead-center on them
+        if (Math.abs(padMetrics.pthSpanX - padMetrics.pthSpanY) > 0.5) {
+          const pthAlongX = padMetrics.pthSpanX >= padMetrics.pthSpanY;
+          oriented = pthAlongX
+            ? { length: Math.max(l, w), width: Math.min(l, w) }
+            : { length: Math.min(l, w), width: Math.max(l, w) };
+        }
+        const maxShift = padMetrics.pthCount === n ? 5.5 : 2.0;
+        const rawOffY = item.side === 'B' ? -padMetrics.pthCenterY : padMetrics.pthCenterY;
+        offsetX = Math.max(-maxShift, Math.min(maxShift, padMetrics.pthCenterX));
+        offsetY = Math.max(-maxShift, Math.min(maxShift, rawOffY));
+      }
       return {
         style: isRa ? 'jst_ra' : 'jst_v',
         length: oriented.length,
@@ -1130,6 +1186,8 @@ export function resolveComponentSpec(
         height: h,
         cols: n,
         pitch: js.pitch,
+        offsetX,
+        offsetY,
         frontEdge: resolveConnectorFrontEdge(item, padMetrics),
         compactLabel: `${js.label}-${n}P`,
         polarized: true,
@@ -2083,8 +2141,13 @@ export function resolveComponentSpec(
     };
   }
 
-  // 4-sided Leadless (QFN / WQFN / VQFN / UQFN / HVQFN / MLF)
-  if (/(?:^|[^A-Z0-9])(?:(?:W|V|U|UQ|UW|HV|T|L)?QFN[-_ ]?\d+|MLF[-_ ]?\d+)(?=$|[^A-Z0-9])/i.test(fp)) {
+  // 4-sided Leadless (QFN / WQFN / VQFN / VQFN-HR / HotRod / UQFN / HVQFN / MLF)
+  if (
+    /(?:^|[^A-Z0-9])(?:(?:W|V|U|UQ|UW|HV|T|L)?QFN(?:[-_ ]?(?:HR|EP|N|W|R))*[-_ ]?\d+|MLF[-_ ]?\d+|VQFN[-_ ]?HR|HOTROD|RNN00\d+|RGT00\d+|RGE00\d+)(?=$|[^A-Z0-9])/i.test(
+      fp
+    ) ||
+    (/^U\d+/i.test(des) && /(?:TPS56\w*RNN|VQFN[-_ ]?HR|HOTROD)/i.test(val))
+  ) {
     const { signalPins, hasEP } = extractPkgPinCount(fp, item.pins, 4);
     let l = lw?.l ?? QFN_SIZE_TABLE[signalPins] ?? Math.max(2.0, (signalPins / 4) * 0.48 + 0.8);
     let w = lw?.w ?? l;
@@ -2201,11 +2264,26 @@ export function resolveComponentSpec(
       span = isLargeOpto ? 9.8 : 7.0;
       h = isLargeOpto ? 3.4 : 2.1;
     } else {
-      const isWide = /W(?=$|[^A-Z])|300MIL|W7\.5/i.test(fp) || (lw !== null && Math.min(lw.l, lw.w) >= 6.8);
+      // Guard: EasyEDA footprints contain "-W3.9" (width 3.9mm); NEVER let "-W3.9" trigger 300mil Wide SOIC!
+      const isWide =
+        /(?:SOIC|SOP|SO)[-_ ]?\d+W(?=$|[^A-Z0-9])|300MIL|W7\.[4-8]|W8\.0|WIDE/i.test(fp) ||
+        (lw !== null && Math.min(lw.l, lw.w) >= 6.8);
+      const lsMatch = fp.match(/(?:^|[-_])LS(\d+(?:\.\d+)?)(?=$|[^0-9.])/i);
+      const explicitSpan = lsMatch ? Number(lsMatch[1]) : null;
       pkgTag = /ESOP/i.test(fp) ? 'ESOP' : /HSOP/i.test(fp) ? 'HSOP' : /SOP/i.test(fp) ? 'SOP' : isWide ? 'SOIC-W' : 'SOIC';
       pitch = 1.27;
-      bodyW = isWide ? 7.5 : 3.9;
-      span = isWide ? 10.3 : 6.0;
+      bodyW =
+        lw !== null && Math.min(lw.l, lw.w) >= 2.8 && Math.min(lw.l, lw.w) <= 8.5
+          ? Math.min(lw.l, lw.w)
+          : isWide
+            ? 7.5
+            : 3.9;
+      span =
+        explicitSpan && explicitSpan >= bodyW + 1.0 && explicitSpan <= bodyW + 4.5
+          ? explicitSpan
+          : isWide
+            ? 10.3
+            : 6.0;
       h = isWide ? 2.45 : 1.65;
     }
 
@@ -2493,16 +2571,33 @@ export function resolveComponentSpec(
       };
     }
 
-    // 14c. 2-sided multi-pin cluster -> SOIC/DFN with exact detected leadAxis
+    // 14c. 2-sided multi-pin cluster -> DFN/QFN for compact square/leadless chips, SOIC for gull-wing ICs
     if ((padMetrics.leadAxis === 'X' || padMetrics.leadAxis === 'Y') && padMetrics.padCount >= 4) {
       const span = padMetrics.leadAxis === 'X' ? sx : sy;
       const rowLen = padMetrics.leadAxis === 'X' ? sy : sx;
+      const aspect = Math.max(sx, sy) / Math.max(0.2, Math.min(sx, sy));
+      const looksLeadless =
+        padMetrics.hasLargeCenterPad ||
+        (padMetrics.padCount >= 10 && aspect <= 1.28 && Math.min(sx, sy) <= 5.2);
+      if (looksLeadless) {
+        return {
+          style: padMetrics.padCount >= 12 && aspect <= 1.18 ? 'qfn' : 'dfn',
+          length: sx * 0.92,
+          width: sy * 0.92,
+          height: expH ?? 0.85,
+          signalPins: Math.max(4, padMetrics.padCount - (padMetrics.hasLargeCenterPad ? 1 : 0)),
+          hasEP: padMetrics.hasLargeCenterPad,
+          leadAxis: padMetrics.leadAxis,
+          compactLabel: `${formatDim(sx)}x${formatDim(sy)}mm`,
+          polarized: true,
+        };
+      }
       const bodyW = Math.max(1.0, span * 0.68);
       return {
         style: 'soic',
         length: padMetrics.leadAxis === 'X' ? bodyW : rowLen * 0.95,
         width: padMetrics.leadAxis === 'X' ? rowLen * 0.95 : bodyW,
-        height: expH ?? 1.25,
+        height: expH ?? Math.min(1.25, Math.max(0.55, Math.min(sx, sy) * 0.36)),
         leadSpan: span,
         signalPins: Math.max(4, padMetrics.padCount - (padMetrics.hasLargeCenterPad ? 1 : 0)),
         leadAxis: padMetrics.leadAxis,

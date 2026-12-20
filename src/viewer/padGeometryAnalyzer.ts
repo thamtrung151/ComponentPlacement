@@ -30,6 +30,12 @@ export interface LocalPadSample {
 export interface PadGeometryMetrics {
   padCount: number;
   holeCount: number;
+  /** Drilled plated through-hole (PTH) pin cluster stats in unflipped pivot local frame. */
+  pthCount: number;
+  pthSpanX: number;
+  pthSpanY: number;
+  pthCenterX: number;
+  pthCenterY: number;
   /** Pad-edge-to-pad-edge span in unflipped pivot frame (rot undone). */
   padSpanX: number;
   padSpanY: number;
@@ -339,12 +345,23 @@ function estimateRoughHalfBox(item: ComponentItem): { ex: number; ey: number; ma
     }
   }
 
-  if (/ESP32[-_ ]?(?:S[23][-_ ]?)?MINI/i.test(fp)) return { ex: 9.0, ey: 11.2, margin: 2.4, allowPth: false };
-  if (/ESP32[-_ ]?(?:S[23][-_ ]?)?WROOM|ESP[-_ ]?12/i.test(fp)) return { ex: 9.8, ey: 13.5, margin: 2.5, allowPth: false };
+  if (/ESP32[-_ ]?(?:S[23][-_ ]?)?MINI/i.test(fp)) return { ex: 7.9, ey: 10.4, margin: 0.75, allowPth: false };
+  if (/ESP32[-_ ]?(?:S[23][-_ ]?)?WROOM|ESP[-_ ]?12/i.test(fp)) return { ex: 9.2, ey: 13.0, margin: 0.9, allowPth: false };
   if (/EC11|EC12|PEC11|ROTARY/i.test(fp)) return { ex: 6.5, ey: 6.5, margin: 2.2, allowPth: true };
   if (/XT90/i.test(fp)) return { ex: 10.5, ey: 6.0, margin: 2.5, allowPth: true };
   if (/XT60/i.test(fp)) return { ex: 8.5, ey: 5.5, margin: 2.5, allowPth: true };
   if (/XT30/i.test(fp)) return { ex: 5.5, ey: 4.0, margin: 2.0, allowPth: true };
+  if (/JST[-_ ]?XH|\bXH2\.54?\b|[BS]\d+B[-_ ]?XH/i.test(fp + ' ' + item.value)) {
+    const n = Math.max(2, item.pins);
+    const halfSpan = ((n - 1) * 2.54) * 0.5 + 1.8;
+    return { ex: halfSpan, ey: halfSpan, margin: 1.5, allowPth: true };
+  }
+  if (/JST[-_ ]?(?:PH|ZH|GH|SH)|\b(?:PH2\.0|ZH1\.5|GH1\.25|SH1\.0)\b/i.test(fp + ' ' + item.value)) {
+    const n = Math.max(2, item.pins);
+    const pitch = /PH2\.0|PH/i.test(fp + ' ' + item.value) ? 2.0 : /ZH/i.test(fp) ? 1.5 : 1.25;
+    const halfSpan = ((n - 1) * pitch) * 0.5 + 1.5;
+    return { ex: halfSpan, ey: halfSpan, margin: 1.2, allowPth: true };
+  }
   if (/USB|TYPE[-_]?C/i.test(fp)) return { ex: 5.2, ey: 5.0, margin: 2.2, allowPth: true };
   if (/BUZZER|BEEPER|SPK|PIEZO/i.test(fp + ' ' + des)) return { ex: 6.5, ey: 6.5, margin: 2.2, allowPth: true };
   if (/CR2032/i.test(fp)) return { ex: 12.5, ey: 8.5, margin: 2.2, allowPth: true };
@@ -354,7 +371,7 @@ function estimateRoughHalfBox(item: ComponentItem): { ex: number; ey: number; ma
   if (/TO[-_]?252|DPAK/i.test(fp)) return { ex: 5.4, ey: 5.4, margin: 1.4, allowPth: false };
   if (/TO[-_]?263|D2PAK/i.test(fp)) return { ex: 7.8, ey: 7.8, margin: 1.8, allowPth: false };
   if (/PDFN5|DFN5|POWERPAK|LFPAK56|TDSON/i.test(fp)) return { ex: 3.4, ey: 3.4, margin: 1.2, allowPth: false };
-  if (/SOP[-_ ]?8|SOIC[-_ ]?8|ESOP[-_ ]?8/i.test(fp)) return { ex: 3.6, ey: 3.6, margin: 1.2, allowPth: false };
+  if (/SOP[-_ ]?8|SOIC[-_ ]?8|ESOP[-_ ]?8/i.test(fp)) return { ex: 3.6, ey: 3.6, margin: 1.0, allowPth: false };
   if (/SW[-_ ]?(?:SMD|TH|TACT|PUSH)/i.test(fp)) return { ex: 3.6, ey: 3.6, margin: 1.2, allowPth: true };
 
   // Pad1-assisted span hint when available
@@ -633,6 +650,11 @@ export function analyzeProjectPadGeometry(
         result.set(item.designator, {
           padCount: 0,
           holeCount: 0,
+          pthCount: 0,
+          pthSpanX: 0,
+          pthSpanY: 0,
+          pthCenterX: 0,
+          pthCenterY: 0,
           padSpanX: 0,
           padSpanY: 0,
           padCenterOffsetX: 0,
@@ -652,6 +674,28 @@ export function analyzeProjectPadGeometry(
           confidence: 0,
         });
         return;
+      }
+
+      const pthSamples = samples.filter((s) => s.source === 'pth');
+      let pthSpanX = 0;
+      let pthSpanY = 0;
+      let pthCenterX = 0;
+      let pthCenterY = 0;
+      if (pthSamples.length > 0) {
+        let pMinX = Infinity;
+        let pMaxX = -Infinity;
+        let pMinY = Infinity;
+        let pMaxY = -Infinity;
+        for (const p of pthSamples) {
+          if (p.lx < pMinX) pMinX = p.lx;
+          if (p.lx > pMaxX) pMaxX = p.lx;
+          if (p.ly < pMinY) pMinY = p.ly;
+          if (p.ly > pMaxY) pMaxY = p.ly;
+        }
+        pthSpanX = pMaxX - pMinX;
+        pthSpanY = pMaxY - pMinY;
+        pthCenterX = (pMinX + pMaxX) * 0.5;
+        pthCenterY = (pMinY + pMaxY) * 0.5;
       }
 
       let minX = Infinity;
@@ -719,15 +763,16 @@ export function analyzeProjectPadGeometry(
         }
       }
 
-      // --- Robust Cluster & Band Analysis (immune to ESOP-8 windowpanes & rectangular pads!) ---
+      // --- Robust Cluster & Band Analysis (immune to ESOP-8 2x2/2x3 thermal windowpanes & rectangular pads!) ---
       const clustersX = countClusters(peripheral.map((p) => p.lx), 0.35);
       const clustersY = countClusters(peripheral.map((p) => p.ly), 0.35);
 
+      // Require outer coordinate >= 0.62*half so ESOP-8 interior thermal paste grids never trigger fake 4-sided BOTH
       const midBandX = peripheral.filter(
-        (p) => Math.abs(p.lx - cx) < halfX * 0.45 && Math.abs(p.ly - cy) > halfY * 0.45
+        (p) => Math.abs(p.lx - cx) < halfX * 0.45 && Math.abs(p.ly - cy) > halfY * 0.62
       );
       const midBandY = peripheral.filter(
-        (p) => Math.abs(p.ly - cy) < halfY * 0.45 && Math.abs(p.lx - cx) > halfX * 0.45
+        (p) => Math.abs(p.ly - cy) < halfY * 0.45 && Math.abs(p.lx - cx) > halfX * 0.62
       );
 
       let leadAxis: 'X' | 'Y' | 'BOTH' | null = null;
@@ -933,6 +978,11 @@ export function analyzeProjectPadGeometry(
       result.set(item.designator, {
         padCount: electrical.length,
         holeCount,
+        pthCount: pthSamples.length,
+        pthSpanX,
+        pthSpanY,
+        pthCenterX,
+        pthCenterY,
         padSpanX,
         padSpanY,
         padCenterOffsetX,
