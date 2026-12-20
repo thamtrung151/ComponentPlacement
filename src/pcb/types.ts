@@ -341,6 +341,7 @@ export type ComponentCategory =
   | 'diode'
   | 'crystal'
   | 'ic'
+  | 'switch'
   | 'connector'
   | 'other';
 
@@ -355,8 +356,9 @@ export const COMPONENT_CATEGORY_META: Array<{
   { id: 'diode', labelVi: 'Diode và LED', order: 4 },
   { id: 'crystal', labelVi: 'Thạch anh', order: 5 },
   { id: 'ic', labelVi: 'IC và Bán dẫn', order: 6 },
-  { id: 'connector', labelVi: 'Đầu nối và Test Point', order: 7 },
-  { id: 'other', labelVi: 'Linh kiện khác', order: 8 },
+  { id: 'switch', labelVi: 'Công tắc và Nút nhấn', order: 7 },
+  { id: 'connector', labelVi: 'Đầu nối và Test Point', order: 8 },
+  { id: 'other', labelVi: 'Linh kiện khác', order: 9 },
 ];
 
 export interface ComponentItem {

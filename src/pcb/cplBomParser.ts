@@ -317,22 +317,42 @@ export function classifyComponentCategory(
   const des = designator.trim().toUpperCase();
   const fp = footprint.trim().toUpperCase();
   const val = value.trim();
+  const hay = `${fp} ${val.toUpperCase()}`;
+
+  if (
+    /^(SW|KEY|BTN|PB|ENC|RE)\d+/.test(des) ||
+    /(?:^|[^A-Z0-9])(EC11|EC12|EC05|PEC11|ROTARY|SW[-_ ]?(?:PUSH|TACT|DIP|SLIDE|TOGGLE|SPST|SPDT)|KEY[-_ ]?(?:SMD|TH)|TS[-_ ]?1\d{3}|K2[-_ ]?1\d{3}|PTS810)(?=$|[^A-Z0-9])/i.test(
+      hay
+    )
+  ) {
+    return 'switch';
+  }
 
   if (
     fp.includes('CONN') ||
     fp.includes('USB') ||
+    fp.includes('TYPE-C') ||
     fp.includes('FPC') ||
     fp.includes('HDR') ||
     fp.includes('HEADER') ||
     fp.includes('JST') ||
+    fp.includes('XT30') ||
+    fp.includes('XT60') ||
+    fp.includes('XT90') ||
+    fp.includes('KF301') ||
+    fp.includes('KF128') ||
+    fp.includes('TERMINAL') ||
     fp.includes('TEST-POINT') ||
     fp.includes('TESTPOINT') ||
-    /^(J|CN|CON|TP|P|H)\d+/.test(des)
+    /^(J|CN|CON|TP|P|H)\d+/.test(des) ||
+    /(?:^|[^A-Z0-9])(XT30|XT60|XT90|USB[-_ ]?C|TYPE[-_ ]?C|MICRO[-_ ]?SD|RJ45|DC[-_ ]?005|U\.?FL|SMA[-_ ]?[JK])(?=$|[^A-Z0-9])/i.test(
+      hay
+    )
   ) {
     return 'connector';
   }
 
-  if (/^(X|Y)\d+/.test(des) || fp.includes('OSC') || fp.includes('XTAL') || fp.includes('CRYSTAL')) {
+  if (/^(X|Y)\d+/.test(des) || fp.includes('OSC') || fp.includes('XTAL') || fp.includes('CRYSTAL') || /HC[-_]?49|CSTCE|CSTCR/i.test(hay)) {
     return 'crystal';
   }
 
@@ -340,38 +360,39 @@ export function classifyComponentCategory(
     /^(LED|D|ZD|TVS)\d*/.test(des) ||
     fp.includes('LED') ||
     fp.includes('SOD') ||
-    fp.includes('SMA') ||
     fp.includes('SMB') ||
-    fp.includes('SMC')
+    fp.includes('SMC') ||
+    /(?:^|[^A-Z0-9])(?:D[-_ ]?SMA|SMAF?|DO[-_ ]?214|DO[-_ ]?41|DO[-_ ]?35|MELF|MB10[FS]|DB107)(?=$|[^A-Z0-9])/i.test(hay)
   ) {
     return 'diode';
   }
 
   if (
-    /^(L|FB)\d+/.test(des) ||
+    /^(L|FB|FL|CH)\d+/.test(des) ||
     fp.includes('IND') ||
-    /\d\s*[pnuµμm]?H\b/i.test(val)
+    /(?:IHLP|SRP\d|XAL\d|XEL\d|CDRH|SWPA|NR\d{4}|CMC|FERRITE|BEAD)/i.test(hay) ||
+    /\d\s*[pnuµμm]?H(?=$|[^A-Za-z0-9])/i.test(val)
   ) {
     return 'inductor';
   }
 
   if (
     /^C\d+/.test(des) ||
-    /^C0\d{3}/.test(fp) ||
-    /\d\s*[pnuµμm]F\b/i.test(val)
+    /^C0\d{3}|^CP[-_]|^CAP[-_]/i.test(fp) ||
+    /\d\s*[pnuµμm]F(?=$|[^A-Za-z0-9])/i.test(val)
   ) {
     return 'capacitor';
   }
 
   if (
     /^(R|RN|RT|RV)\d+/.test(des) ||
-    /^R0\d{3}/.test(fp) ||
-    /Ω|ohm/i.test(val)
+    /^R0\d{3}|^RES[-_]/i.test(fp) ||
+    /Ω|Ω|ohm/i.test(val)
   ) {
     return 'resistor';
   }
 
-  if (/^(U|IC|Q|M)\d+/.test(des)) {
+  if (/^(U|IC|Q|M)\d+/.test(des) || /(?:SOT[-_ ]?\d|TO[-_ ]?(?:252|263|220|92|247)|PDFN|QFN|QFP|SOIC|TSSOP|MSOP|DFN|WSON|BGA|ESP32)/i.test(hay)) {
     return 'ic';
   }
 

@@ -538,7 +538,7 @@ function getFilteredComponents(): ComponentItem[] {
     if (state.statusFilter === 'todo' && isDone) return false;
     if (state.statusFilter === 'done' && !isDone) return false;
     if (!q) return true;
-    const pkgSize = formatCompactPackageSize(c).toLowerCase();
+    const pkgSize = formatCompactPackageSize(c, sceneCtrl?.getPadMetrics(c.designator)).toLowerCase();
     return (
       c.designator.toLowerCase().includes(q) ||
       c.value.toLowerCase().includes(q) ||
@@ -651,7 +651,7 @@ function renderComponentList(): void {
         const isActive = state.activeBomGroupKey === group.key;
         const isExpanded = state.expandedGroupKeys.has(group.key) || isActive;
         const sampleComp = byDes.get(matchedDesignators[0])!;
-        const pkgSize = formatCompactPackageSize(sampleComp);
+        const pkgSize = formatCompactPackageSize(sampleComp, sceneCtrl?.getPadMetrics(sampleComp.designator));
 
         const chipsHtml = isExpanded
           ? `<div class="bom-chip-grid">
@@ -725,7 +725,7 @@ function renderComponentList(): void {
       for (const c of catItems) {
         const isSel = state.selectedDesignator === c.designator;
         const isSol = state.solderedSet.has(c.designator);
-        const pkgSize = formatCompactPackageSize(c);
+        const pkgSize = formatCompactPackageSize(c, sceneCtrl?.getPadMetrics(c.designator));
         htmlParts.push(`<div class="comp-row ${isSel ? 'selected' : ''} ${isSol ? 'soldered' : ''}" data-row-des="${esc(c.designator)}">
           <button type="button" class="solder-check ${isSol ? 'checked' : ''}" data-toggle-solder="${esc(c.designator)}" aria-label="Đánh dấu đã hàn ${esc(c.designator)}">
             ${isSol ? iconCheck() : ''}
@@ -758,8 +758,9 @@ function renderInspector(): void {
   }
 
   const isSol = state.solderedSet.has(comp.designator);
-  const dims = inferComponentDimensions(comp);
-  const pkgSize = formatCompactPackageSize(comp, dims);
+  const padMetrics = sceneCtrl?.getPadMetrics(comp.designator);
+  const dims = inferComponentDimensions(comp, padMetrics);
+  const pkgSize = dims.compactLabel;
   hint.textContent = comp.pins > 0 ? `${comp.pins} chân` : '';
 
   const rows: Array<{ key: string; val: string; mono?: boolean; copy?: string }> = [
@@ -869,7 +870,7 @@ function renderSolderHud(): void {
 
   hud.classList.remove('hidden');
   const isSol = state.solderedSet.has(comp.designator);
-  const pkgSize = formatCompactPackageSize(comp);
+  const pkgSize = formatCompactPackageSize(comp, sceneCtrl?.getPadMetrics(comp.designator));
 
   const desEl = document.getElementById('hudDes')!;
   desEl.textContent = comp.designator;
@@ -1027,7 +1028,7 @@ function wireEvents(): void {
         return;
       }
       const isSol = state.solderedSet.has(des);
-      const pkgSize = formatCompactPackageSize(comp);
+      const pkgSize = formatCompactPackageSize(comp, sceneCtrl?.getPadMetrics(comp.designator));
       tooltip.innerHTML = `
         <span class="mono tooltip-des" style="color:${isSol ? 'var(--accent)' : 'var(--focus)'}">${esc(comp.designator)}</span>
         <span class="mono tooltip-size">${esc(pkgSize)}</span>

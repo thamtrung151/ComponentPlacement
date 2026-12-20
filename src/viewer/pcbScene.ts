@@ -13,6 +13,10 @@ import {
   computeRasterConfig,
   type RasterConfig,
 } from './gerberRasterizer';
+import {
+  analyzeProjectPadGeometry,
+  type PadGeometryMetrics,
+} from './padGeometryAnalyzer';
 
 export interface ViewerSelectionState {
   selectedDesignator: string | null;
@@ -66,6 +70,7 @@ export class PcbSceneController {
 
   private substrateMesh: THREE.Mesh | null = null;
   private componentEntries = new Map<string, ComponentSceneEntry>();
+  private padMetricsMap = new Map<string, PadGeometryMetrics>();
   private hitMeshes: THREE.Mesh[] = [];
 
   private project: PcbProject | null = null;
@@ -463,11 +468,13 @@ export class PcbSceneController {
       this.substrateMesh = null;
     }
     this.componentEntries.clear();
+    this.padMetricsMap.clear();
     this.hitMeshes = [];
 
     this.centerX = (project.bounds.minX + project.bounds.maxX) * 0.5;
     this.centerY = (project.bounds.minY + project.bounds.maxY) * 0.5;
     this.rasterCfg = computeRasterConfig(project.bounds, 2048);
+    this.padMetricsMap = analyzeProjectPadGeometry(project);
 
     this.buildSubstrateMesh(project);
     this.buildRealisticFaces(project);
@@ -632,12 +639,17 @@ export class PcbSceneController {
     }
   }
 
+  public getPadMetrics(designator: string): PadGeometryMetrics | undefined {
+    return this.padMetricsMap.get(designator);
+  }
+
   private buildComponents(project: PcbProject): void {
     const topZ = this.surfaceZ('T');
     const botZ = this.surfaceZ('B');
 
     for (const item of project.components) {
-      const built = buildComponentMesh(item);
+      const padMetrics = this.padMetricsMap.get(item.designator);
+      const built = buildComponentMesh(item, padMetrics);
       const pivot = new THREE.Group();
       pivot.position.set(item.x - this.centerX, item.y - this.centerY, item.side === 'T' ? topZ : botZ);
       pivot.rotation.z = (item.rotation * Math.PI) / 180;
