@@ -154,7 +154,7 @@ export function buildPassiveOrMagneticMesh(
     case 'cap_mlcc': {
       const capLen = Math.max(0.14, Math.min(L * 0.25, 0.72));
       const bodyLen = Math.max(0.16, L - capLen * 1.75);
-      const ceramicMat = pal.make(0xb38a5a, 0.36, 0.05);
+      const ceramicMat = pal.make(0xc69a68, 0.3, 0.04);
       const body = new THREE.Mesh(new THREE.BoxGeometry(bodyLen, W * 0.96, H * 0.96), ceramicMat);
       body.position.set(0, 0, H * 0.48);
       group.add(body);
@@ -368,7 +368,7 @@ export function buildPassiveOrMagneticMesh(
     // INDUCTORS, CHOKES, TRANSFORMERS, CRYSTALS, BUZZERS
     // =========================================================================
     case 'ind_molded': {
-      const alloyMat = pal.make(0x3a3f47, 0.68, 0.18);
+      const alloyMat = pal.make(0x454c56, 0.54, 0.22);
       const bevel = Math.min(0.28, Math.min(L, W) * 0.045, H * 0.08);
       const shape = makeRoundedRectShape(L - bevel * 2, W - bevel * 2, Math.min(L, W) * 0.08);
       const bodyGeo = new THREE.ExtrudeGeometry(shape, {

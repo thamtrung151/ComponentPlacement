@@ -9,7 +9,7 @@ import {
   type BuiltComponentObject,
 } from './componentMeshBuilder';
 import {
-  buildRealisticSurfaceCanvas,
+  buildRealisticSurfaceMaps,
   computeRasterConfig,
   type RasterConfig,
 } from './gerberRasterizer';
@@ -61,6 +61,9 @@ export class PcbSceneController {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private topKeyLight: THREE.DirectionalLight;
+  private botKeyLight: THREE.DirectionalLight;
 
   private rootGroup: THREE.Group;
   private realisticGroup: THREE.Group;
@@ -124,14 +127,21 @@ export class PcbSceneController {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setClearColor(0x080808, 1);
+    this.renderer.toneMappingExposure = 1.16;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setClearColor(0x0a0a0a, 1);
     this.renderer.domElement.style.touchAction = 'none';
 
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x080808);
+    this.scene.background = new THREE.Color(0x0a0a0a);
+
+    // Synthesize symmetric two-sided bench-lamp studio softbox IBL so tin, steel, gold, and glossy mask reflect bright clean highlights on BOTH Top and Bottom faces
+    this.envRenderTarget = this.createPcbStudioEnvironment();
+    this.scene.environment = this.envRenderTarget.texture;
+    this.scene.environmentIntensity = 1.05;
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
@@ -139,21 +149,31 @@ export class PcbSceneController {
     this.camera.up.set(0, 1, 0);
     this.syncCameraTransform();
 
-    // Balanced studio lighting for realistic PCB solder mask, ENIG gold pads, and components on both sides
-    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x3b4046, 1.3);
+    // Neutral bench lighting with symmetric Top/Bottom soft shadows for grounded realism
+    const hemi = new THREE.HemisphereLight(0xf6f8fc, 0xd8dee6, 0.72);
     this.scene.add(hemi);
 
-    const topKey = new THREE.DirectionalLight(0xffffff, 1.35);
-    topKey.position.set(38, -32, 72);
-    this.scene.add(topKey);
+    this.topKeyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+    this.topKeyLight.position.set(24, -20, 48);
+    this.topKeyLight.castShadow = true;
+    this.topKeyLight.shadow.mapSize.set(2048, 2048);
+    this.topKeyLight.shadow.bias = -0.0004;
+    this.topKeyLight.shadow.normalBias = 0.015;
+    this.topKeyLight.shadow.radius = 2.6;
+    this.scene.add(this.topKeyLight);
 
-    const botKey = new THREE.DirectionalLight(0xf4f7fb, 1.15);
-    botKey.position.set(-36, 30, -68);
-    this.scene.add(botKey);
+    this.botKeyLight = new THREE.DirectionalLight(0xf6f8fc, 1.25);
+    this.botKeyLight.position.set(-22, 18, -48);
+    this.botKeyLight.castShadow = true;
+    this.botKeyLight.shadow.mapSize.set(2048, 2048);
+    this.botKeyLight.shadow.bias = -0.0004;
+    this.botKeyLight.shadow.normalBias = 0.015;
+    this.botKeyLight.shadow.radius = 2.6;
+    this.scene.add(this.botKeyLight);
 
-    const rim = new THREE.DirectionalLight(0xe4ebf2, 0.55);
-    rim.position.set(0, 58, 22);
-    this.scene.add(rim);
+    const sideFill = new THREE.DirectionalLight(0xeef3f8, 0.42);
+    sideFill.position.set(-40, 35, 16);
+    this.scene.add(sideFill);
 
     this.rootGroup = new THREE.Group();
     this.realisticGroup = new THREE.Group();
@@ -177,6 +197,66 @@ export class PcbSceneController {
     this.handleResize();
 
     this.animate();
+  }
+
+  /**
+   * Builds a procedural symmetric studio lightbox PMREM environment centered on the XY PCB plane
+   * (+Z overhead bench lamps and -Z bottom lamps plus 4 angled softboxes) so metals stay bright silver.
+   */
+  private createPcbStudioEnvironment(): THREE.WebGLRenderTarget {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x707782);
+
+    // Soft bright surround enclosure
+    const room = new THREE.Mesh(
+      new THREE.BoxGeometry(36, 36, 36),
+      new THREE.MeshBasicMaterial({ color: 0x7a828d, side: THREE.BackSide })
+    );
+    envScene.add(room);
+
+    const addSoftbox = (
+      color: number,
+      w: number,
+      h: number,
+      pos: [number, number, number],
+      lookAt: [number, number, number]
+    ): void => {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide })
+      );
+      m.position.set(pos[0], pos[1], pos[2]);
+      m.lookAt(lookAt[0], lookAt[1], lookAt[2]);
+      envScene.add(m);
+    };
+
+    // Main overhead (+Z) and bottom (-Z) studio softboxes (high luminance for crisp silvery tin)
+    addSoftbox(0xffffff, 18, 18, [0, 0, 15], [0, 0, 0]);
+    addSoftbox(0xffffff, 18, 18, [0, 0, -15], [0, 0, 0]);
+
+    // 4 angled specular fill panels (adds realistic gradient reflection across curved/beveled metal)
+    addSoftbox(0xf4f7fc, 14, 9, [12, -10, 10], [0, 0, 0]);
+    addSoftbox(0xeef4fa, 14, 9, [-12, 10, 10], [0, 0, 0]);
+    addSoftbox(0xf4f7fc, 14, 9, [-12, -10, -10], [0, 0, 0]);
+    addSoftbox(0xeef4fa, 14, 9, [12, 10, -10], [0, 0, 0]);
+
+    // Warm subtle side bounce strips for natural metal richness
+    addSoftbox(0xfff5e4, 16, 6, [15, 0, 0], [0, 0, 0]);
+    addSoftbox(0xe4f0ff, 16, 6, [-15, 0, 0], [0, 0, 0]);
+    addSoftbox(0xf0f4f8, 16, 6, [0, 15, 0], [0, 0, 0]);
+    addSoftbox(0xf0f4f8, 16, 6, [0, -15, 0], [0, 0, 0]);
+
+    const rt = pmrem.fromScene(envScene, 0.035);
+    envScene.traverse((obj) => {
+      if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
+      const mat = (obj as THREE.Mesh).material;
+      if (mat && !Array.isArray(mat)) mat.dispose();
+    });
+    pmrem.dispose();
+    return rt;
   }
 
   private buildPin1Marker(): void {
@@ -439,16 +519,18 @@ export class PcbSceneController {
           (obj as THREE.Mesh).geometry.dispose();
         }
         const mat = (obj as THREE.Mesh).material;
+        const disposeMat = (m: THREE.Material): void => {
+          const sm = m as THREE.MeshStandardMaterial;
+          sm.map?.dispose();
+          sm.roughnessMap?.dispose();
+          sm.metalnessMap?.dispose();
+          sm.bumpMap?.dispose();
+          m.dispose();
+        };
         if (Array.isArray(mat)) {
-          mat.forEach((m) => {
-            const anyM = m as THREE.MeshBasicMaterial;
-            anyM.map?.dispose();
-            m.dispose();
-          });
+          mat.forEach(disposeMat);
         } else if (mat) {
-          const anyM = mat as THREE.MeshBasicMaterial;
-          anyM.map?.dispose();
-          mat.dispose();
+          disposeMat(mat);
         }
       });
     }
@@ -475,6 +557,7 @@ export class PcbSceneController {
     this.centerY = (project.bounds.minY + project.bounds.maxY) * 0.5;
     this.rasterCfg = computeRasterConfig(project.bounds, 2048);
     this.padMetricsMap = analyzeProjectPadGeometry(project);
+    this.fitShadowCameras(project);
 
     this.buildSubstrateMesh(project);
     this.buildRealisticFaces(project);
@@ -483,6 +566,25 @@ export class PcbSceneController {
 
     this.applySelectionVisuals();
     this.setCameraPreset('iso', false);
+  }
+
+  private fitShadowCameras(project: PcbProject): void {
+    const halfSpan = Math.max(project.width, project.height) * 0.72 + 8;
+    const lightDist = Math.max(36, halfSpan * 2.2);
+
+    this.topKeyLight.position.set(lightDist * 0.42, -lightDist * 0.36, lightDist);
+    this.botKeyLight.position.set(-lightDist * 0.42, lightDist * 0.36, -lightDist);
+
+    for (const light of [this.topKeyLight, this.botKeyLight]) {
+      const cam = light.shadow.camera;
+      cam.left = -halfSpan;
+      cam.right = halfSpan;
+      cam.top = halfSpan;
+      cam.bottom = -halfSpan;
+      cam.near = 2;
+      cam.far = lightDist * 3.0;
+      cam.updateProjectionMatrix();
+    }
   }
 
   private buildSubstrateMesh(project: PcbProject): void {
@@ -524,12 +626,14 @@ export class PcbSceneController {
     geo.translate(0, 0, -project.thickness * 0.5);
 
     const mat = new THREE.MeshStandardMaterial({
-      color: 0x808650, // FR4 fiberglass core edge
-      roughness: 0.7,
-      metalness: 0.05,
+      color: 0x949b60, // Natural FR4 fiberglass core edge
+      roughness: 0.66,
+      metalness: 0.02,
     });
 
     this.substrateMesh = new THREE.Mesh(geo, mat);
+    this.substrateMesh.castShadow = true;
+    this.substrateMesh.receiveShadow = true;
     this.substrateMesh.renderOrder = 1;
     this.rootGroup.add(this.substrateMesh);
   }
@@ -539,10 +643,22 @@ export class PcbSceneController {
     if (!this.rasterCfg) return;
     const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     const halfT = project.thickness * 0.5;
-    const roughness = this.maskColor === 'black' ? 0.54 : 0.34;
 
-    // Top composite face
-    const topCanvas = buildRealisticSurfaceCanvas(
+    const makeTex = (canvas: HTMLCanvasElement, isColor: boolean, mirrorX: boolean): THREE.CanvasTexture => {
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      tex.anisotropy = maxAniso;
+      if (mirrorX) {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.repeat.x = -1;
+        tex.offset.x = 1;
+      }
+      tex.needsUpdate = true;
+      return tex;
+    };
+
+    // Top composite PBR face
+    const topMaps = buildRealisticSurfaceMaps(
       this.rasterCfg,
       project.outline,
       this.maskColor,
@@ -552,24 +668,26 @@ export class PcbSceneController {
       project.drills,
       this.showSilkscreen
     );
-    const topTex = new THREE.CanvasTexture(topCanvas);
-    topTex.colorSpace = THREE.SRGBColorSpace;
-    topTex.anisotropy = maxAniso;
-
+    const topMrTex = makeTex(topMaps.mrCanvas, false, false);
     const topMat = new THREE.MeshStandardMaterial({
-      map: topTex,
+      map: makeTex(topMaps.albedoCanvas, true, false),
+      roughnessMap: topMrTex,
+      metalnessMap: topMrTex,
+      bumpMap: makeTex(topMaps.bumpCanvas, false, false),
+      bumpScale: 0.04,
+      roughness: 1.0,
+      metalness: 1.0,
       transparent: true,
       alphaTest: 0.08,
-      roughness,
-      metalness: 0.14,
       side: THREE.FrontSide,
     });
     const topPlane = new THREE.Mesh(new THREE.PlaneGeometry(project.width, project.height), topMat);
     topPlane.position.z = halfT + 0.012;
+    topPlane.receiveShadow = true;
     this.realisticGroup.add(topPlane);
 
-    // Bottom composite face (keep world XY identical, flip normal to -Z)
-    const botCanvas = buildRealisticSurfaceCanvas(
+    // Bottom composite PBR face (mirror U so 180-deg Y flip keeps world XY aligned 1:1)
+    const botMaps = buildRealisticSurfaceMaps(
       this.rasterCfg,
       project.outline,
       this.maskColor,
@@ -579,24 +697,23 @@ export class PcbSceneController {
       project.drills,
       this.showSilkscreen
     );
-    const botTex = new THREE.CanvasTexture(botCanvas);
-    botTex.colorSpace = THREE.SRGBColorSpace;
-    botTex.anisotropy = maxAniso;
-    botTex.wrapS = THREE.RepeatWrapping;
-    botTex.repeat.x = -1;
-    botTex.offset.x = 1;
-
+    const botMrTex = makeTex(botMaps.mrCanvas, false, true);
     const botMat = new THREE.MeshStandardMaterial({
-      map: botTex,
+      map: makeTex(botMaps.albedoCanvas, true, true),
+      roughnessMap: botMrTex,
+      metalnessMap: botMrTex,
+      bumpMap: makeTex(botMaps.bumpCanvas, false, true),
+      bumpScale: 0.04,
+      roughness: 1.0,
+      metalness: 1.0,
       transparent: true,
       alphaTest: 0.08,
-      roughness,
-      metalness: 0.14,
       side: THREE.FrontSide,
     });
     const botPlane = new THREE.Mesh(new THREE.PlaneGeometry(project.width, project.height), botMat);
     botPlane.rotation.y = Math.PI;
     botPlane.position.z = -halfT - 0.012;
+    botPlane.receiveShadow = true;
     this.realisticGroup.add(botPlane);
   }
 
@@ -620,9 +737,9 @@ export class PcbSceneController {
       cylGeo.rotateX(Math.PI * 0.5);
 
       const mat = new THREE.MeshStandardMaterial({
-        color: isPlated ? 0xd8b44a : 0x141414,
-        roughness: isPlated ? 0.28 : 0.9,
-        metalness: isPlated ? 0.85 : 0.05,
+        color: isPlated ? 0xebd06b : 0x121315,
+        roughness: isPlated ? 0.22 : 0.9,
+        metalness: isPlated ? 0.9 : 0.04,
         side: THREE.DoubleSide,
       });
 
@@ -932,6 +1049,7 @@ export class PcbSceneController {
     this.clearGroup(this.drillGroup);
     this.clearGroup(this.componentsGroup);
     this.clearGroup(this.pin1MarkerGroup);
+    this.envRenderTarget?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);

@@ -123,11 +123,11 @@ export function buildComponentMesh(
 
   const pal: BuilderPalette = {
     make: registerMat,
-    silver: registerMat(0xc8cfd6, 0.26, 0.88),
-    gold: registerMat(0xdcb84e, 0.24, 0.9),
-    epoxyDark: registerMat(0x1c1f24, 0.56, 0.1),
-    cavityDark: registerMat(0x0d0f12, 0.88, 0.04),
-    steel: registerMat(0xbcc4cc, 0.25, 0.88),
+    silver: registerMat(0xeef2f6, 0.2, 0.86),
+    gold: registerMat(0xefd06a, 0.2, 0.9),
+    epoxyDark: registerMat(0x272b32, 0.44, 0.06),
+    cavityDark: registerMat(0x0f1115, 0.86, 0.04),
+    steel: registerMat(0xe3e8ee, 0.22, 0.9),
   };
 
   const { length: L, width: W, height: H } = spec;
@@ -187,6 +187,14 @@ export function buildComponentMesh(
     );
     group.add(pinDot);
   }
+
+  // Enable soft grounded contact shadows on all solid component meshes (skip invisible collider, badges, lines)
+  group.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
 
   // Invisible hit collider with minimum 0.95mm touchable size for effortless picking
   const hitL = Math.max(0.95, L + 0.25);

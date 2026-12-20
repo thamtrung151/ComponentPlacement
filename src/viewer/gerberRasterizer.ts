@@ -299,42 +299,50 @@ const SOLDER_MASK_PALETTES: Record<
   { maskBase: string; maskedCopper: string; silk: string; padFinish: string }
 > = {
   green: {
-    maskBase: '#124a2b',
-    maskedCopper: '#207446',
-    silk: '#f2f4ef',
-    padFinish: '#deb94d',
+    maskBase: '#165b33',
+    maskedCopper: '#25804c',
+    silk: '#f5f7f3',
+    padFinish: '#ebd06b',
   },
   black: {
-    maskBase: '#17191b',
-    maskedCopper: '#272c31',
-    silk: '#f0f2ee',
-    padFinish: '#deb94d',
+    maskBase: '#1e2125',
+    maskedCopper: '#30363d',
+    silk: '#f3f5f1',
+    padFinish: '#ebd06b',
   },
   blue: {
-    maskBase: '#103766',
-    maskedCopper: '#1e5aa0',
-    silk: '#f2f4f8',
-    padFinish: '#deb94d',
+    maskBase: '#15447c',
+    maskedCopper: '#2466b3',
+    silk: '#f4f6fa',
+    padFinish: '#ebd06b',
   },
   red: {
-    maskBase: '#78171b',
-    maskedCopper: '#9d252a',
-    silk: '#f4f2ef',
-    padFinish: '#deb94d',
+    maskBase: '#8a1c21',
+    maskedCopper: '#b42c33',
+    silk: '#f6f4f1',
+    padFinish: '#ebd06b',
   },
   white: {
-    maskBase: '#e3e5df',
-    maskedCopper: '#cdd2c6',
+    maskBase: '#e8eae4',
+    maskedCopper: '#d2d7cb',
     silk: '#1d201e',
-    padFinish: '#d4af37',
+    padFinish: '#e5c458',
   },
 };
 
+export interface RealisticSurfaceMaps {
+  albedoCanvas: HTMLCanvasElement;
+  /** Packed PBR map: Green channel = roughness, Blue channel = metalness (Three.js glTF convention). */
+  mrCanvas: HTMLCanvasElement;
+  /** Grayscale micro-relief height map for copper traces under mask, raised pads, silkscreen, and recessed drills. */
+  bumpCanvas: HTMLCanvasElement;
+}
+
 /**
- * Composites a realistic PCB surface texture (Solder Mask + Masked Copper Relief + ENIG Gold Pads + Silkscreen + Drills)
+ * Composites realistic PBR surface maps (Albedo + Roughness/Metalness + Bump)
  * for either the Top or Bottom face of the board.
  */
-export function buildRealisticSurfaceCanvas(
+export function buildRealisticSurfaceMaps(
   cfg: RasterConfig,
   outline: BoardOutline,
   maskColor: SolderMaskColor,
@@ -343,73 +351,147 @@ export function buildRealisticSurfaceCanvas(
   silkLayer: ParsedGerberLayer | undefined,
   drills: DrillHole[],
   showSilkscreen = true
-): HTMLCanvasElement {
+): RealisticSurfaceMaps {
   const palette = SOLDER_MASK_PALETTES[maskColor];
-  const canvas = document.createElement('canvas');
-  canvas.width = cfg.widthPx;
-  canvas.height = cfg.heightPx;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
 
-  ctx.save();
-  clipToOutline(ctx, outline, cfg);
+  const makeCanvas = (): [HTMLCanvasElement, CanvasRenderingContext2D | null] => {
+    const c = document.createElement('canvas');
+    c.width = cfg.widthPx;
+    c.height = cfg.heightPx;
+    return [c, c.getContext('2d')];
+  };
+
+  const [albedoCanvas, aCtx] = makeCanvas();
+  const [mrCanvas, mrCtx] = makeCanvas();
+  const [bumpCanvas, bCtx] = makeCanvas();
+
+  if (!aCtx || !mrCtx || !bCtx) {
+    return { albedoCanvas, mrCanvas, bumpCanvas };
+  }
+
+  // Helper to clip all 3 maps identically to board outline
+  for (const ctx of [aCtx, mrCtx, bCtx]) {
+    ctx.save();
+    clipToOutline(ctx, outline, cfg);
+  }
 
   // 1. Base solder mask coat
-  ctx.fillStyle = palette.maskBase;
-  ctx.fillRect(0, 0, cfg.widthPx, cfg.heightPx);
+  aCtx.fillStyle = palette.maskBase;
+  aCtx.fillRect(0, 0, cfg.widthPx, cfg.heightPx);
 
-  // 2. Copper under solder mask (subtle relief brightness)
+  // Solder mask lacquer: glossy satin (G roughness ~0.32 -> 82, black matte ~0.46 -> 118; B metalness ~0.03 -> 8)
+  const maskRough = maskColor === 'black' ? 118 : 82;
+  mrCtx.fillStyle = `rgb(0, ${maskRough}, 8)`;
+  mrCtx.fillRect(0, 0, cfg.widthPx, cfg.heightPx);
+
+  bCtx.fillStyle = '#505050';
+  bCtx.fillRect(0, 0, cfg.widthPx, cfg.heightPx);
+
+  // Pre-rasterize mask openings once if available
+  const maskOpen = maskLayer
+    ? rasterizeGerberLayer(maskLayer, cfg, '#ffffff', outline, false)
+    : null;
+
+  // 2. Copper traces underneath solder mask (albedo lift + subtle physical 1oz copper bump relief)
   if (copperLayer) {
-    const cuCanvas = rasterizeGerberLayer(copperLayer, cfg, palette.maskedCopper, outline, false);
-    ctx.drawImage(cuCanvas, 0, 0);
+    const cuAlbedo = rasterizeGerberLayer(copperLayer, cfg, palette.maskedCopper, outline, false);
+    aCtx.drawImage(cuAlbedo, 0, 0);
+
+    const cuBump = rasterizeGerberLayer(copperLayer, cfg, '#a6a6a6', outline, false);
+    bCtx.drawImage(cuBump, 0, 0);
+
+    // Slightly smoother lacquer over flat copper pours
+    const cuMr = rasterizeGerberLayer(
+      copperLayer,
+      cfg,
+      `rgb(0, ${Math.max(66, maskRough - 14)}, 14)`,
+      outline,
+      false
+    );
+    mrCtx.drawImage(cuMr, 0, 0);
   }
 
-  // 3. Exposed copper pads inside solder mask openings (ENIG Gold)
-  if (copperLayer && maskLayer) {
-    const exposedPads = rasterizeGerberLayer(copperLayer, cfg, palette.padFinish, outline, false);
-    const maskOpen = rasterizeGerberLayer(maskLayer, cfg, '#ffffff', outline, false);
-    const eCtx = exposedPads.getContext('2d');
-    if (eCtx) {
-      eCtx.globalCompositeOperation = 'destination-in';
-      eCtx.drawImage(maskOpen, 0, 0);
-    }
-    ctx.drawImage(exposedPads, 0, 0);
-  } else if (maskLayer) {
-    const maskPads = rasterizeGerberLayer(maskLayer, cfg, palette.padFinish, outline, false);
-    ctx.drawImage(maskPads, 0, 0);
-  }
-
-  // 4. Silkscreen clipped away from solder mask openings (accurate to real fab)
-  if (showSilkscreen && silkLayer) {
-    const silkCanvas = rasterizeGerberLayer(silkLayer, cfg, palette.silk, outline, false);
-    if (maskLayer) {
-      const maskOpen = rasterizeGerberLayer(maskLayer, cfg, '#ffffff', outline, false);
-      const sCtx = silkCanvas.getContext('2d');
-      if (sCtx) {
-        sCtx.globalCompositeOperation = 'destination-out';
-        sCtx.drawImage(maskOpen, 0, 0);
+  // 3. Exposed copper pads inside solder mask openings (metallic shiny ENIG Gold: low roughness 0.18, high metalness 0.92)
+  const drawExposedLayer = (targetCtx: CanvasRenderingContext2D, color: string): void => {
+    if (copperLayer && maskOpen) {
+      const layerC = rasterizeGerberLayer(copperLayer, cfg, color, outline, false);
+      const lCtx = layerC.getContext('2d');
+      if (lCtx) {
+        lCtx.globalCompositeOperation = 'destination-in';
+        lCtx.drawImage(maskOpen, 0, 0);
       }
+      targetCtx.drawImage(layerC, 0, 0);
+    } else if (maskLayer) {
+      const layerC = rasterizeGerberLayer(maskLayer, cfg, color, outline, false);
+      targetCtx.drawImage(layerC, 0, 0);
     }
-    ctx.drawImage(silkCanvas, 0, 0);
+  };
+
+  drawExposedLayer(aCtx, palette.padFinish);
+  drawExposedLayer(mrCtx, 'rgb(0, 46, 236)'); // roughness ~0.18, metalness ~0.92
+  drawExposedLayer(bCtx, '#cccccc');
+
+  // 4. Matte silkscreen clipped cleanly out of solder mask openings
+  if (showSilkscreen && silkLayer) {
+    const drawSilk = (targetCtx: CanvasRenderingContext2D, color: string): void => {
+      const sCanvas = rasterizeGerberLayer(silkLayer, cfg, color, outline, false);
+      if (maskOpen) {
+        const sCtx = sCanvas.getContext('2d');
+        if (sCtx) {
+          sCtx.globalCompositeOperation = 'destination-out';
+          sCtx.drawImage(maskOpen, 0, 0);
+        }
+      }
+      targetCtx.drawImage(sCanvas, 0, 0);
+    };
+
+    drawSilk(aCtx, palette.silk);
+    drawSilk(mrCtx, 'rgb(0, 196, 0)'); // matte ink: roughness ~0.77, metalness 0
+    drawSilk(bCtx, '#e8e8e8');
   }
 
-  // 5. Drill hole dark cores and annular plating rings
+  // 5. Drill holes (metallic gold annular plating ring + recessed dark bore)
   for (const d of drills) {
     const px = toPxX(d.x, cfg);
     const py = toPxY(d.y, cfg);
     const r = Math.max(0.8, d.diameter * 0.5 * cfg.scale);
     if (d.plated) {
-      ctx.fillStyle = palette.padFinish;
-      ctx.beginPath();
-      ctx.arc(px, py, r + Math.max(0.8, 0.08 * cfg.scale), 0, Math.PI * 2);
-      ctx.fill();
+      const ringR = r + Math.max(0.8, 0.08 * cfg.scale);
+      aCtx.fillStyle = palette.padFinish;
+      aCtx.beginPath();
+      aCtx.arc(px, py, ringR, 0, Math.PI * 2);
+      aCtx.fill();
+
+      mrCtx.fillStyle = 'rgb(0, 46, 236)';
+      mrCtx.beginPath();
+      mrCtx.arc(px, py, ringR, 0, Math.PI * 2);
+      mrCtx.fill();
+
+      bCtx.fillStyle = '#d4d4d4';
+      bCtx.beginPath();
+      bCtx.arc(px, py, ringR, 0, Math.PI * 2);
+      bCtx.fill();
     }
-    ctx.fillStyle = '#090a0a';
-    ctx.beginPath();
-    ctx.arc(px, py, r, 0, Math.PI * 2);
-    ctx.fill();
+
+    aCtx.fillStyle = '#08090a';
+    aCtx.beginPath();
+    aCtx.arc(px, py, r, 0, Math.PI * 2);
+    aCtx.fill();
+
+    mrCtx.fillStyle = 'rgb(0, 245, 0)';
+    mrCtx.beginPath();
+    mrCtx.arc(px, py, r, 0, Math.PI * 2);
+    mrCtx.fill();
+
+    bCtx.fillStyle = '#000000';
+    bCtx.beginPath();
+    bCtx.arc(px, py, r, 0, Math.PI * 2);
+    bCtx.fill();
   }
 
-  ctx.restore();
-  return canvas;
+  for (const ctx of [aCtx, mrCtx, bCtx]) {
+    ctx.restore();
+  }
+
+  return { albedoCanvas, mrCanvas, bumpCanvas };
 }
