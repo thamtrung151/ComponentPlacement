@@ -147,6 +147,10 @@ function mountShell(): void {
           <span class="brand-title">PCB Solder 3D</span>
           <span class="project-divider" id="projectDivider" style="display:none"></span>
           <span class="project-name" id="projectName"></span>
+          <div class="board-switcher" id="boardSwitcher" style="display:none">
+            <span class="project-divider"></span>
+            <select class="board-select" id="boardSelect" aria-label="Chuyển bo mạch trong project" title="Chuyển bo mạch trong project"></select>
+          </div>
         </div>
 
         <div class="health-strip" id="healthStrip" aria-label="Thông số bo mạch">
@@ -262,17 +266,21 @@ function mountShell(): void {
                 <div>
                   <h1 class="dropzone-title">Trình xem PCB 3D hỗ trợ hàn prototype</h1>
                   <p class="dropzone-desc">
-                    Nạp bộ tệp Gerber, tọa độ CPL và danh mục BOM để hiển thị mạch thực tế 3D, phân nhóm R/C/L theo giá trị và đánh dấu hàn.
+                    Nạp trực tiếp tệp EasyEDA Pro (.epro2 / .epro) hoặc bộ tệp Gerber, CPL, BOM để hiển thị mạch thực tế 3D, đổi board và đánh dấu hàn.
                   </p>
                 </div>
               </div>
 
               <div class="drop-target" id="initialDropTarget">
-                <div class="drop-target-title">Kéo thả hoặc nhấn để chọn tệp Gerber, CPL, BOM</div>
-                <div class="drop-target-formats">Hỗ trợ Gerber (.zip hoặc tệp rời), CPL và BOM (.xlsx, .csv, .txt)</div>
+                <div class="drop-target-title">Kéo thả hoặc nhấn để chọn tệp .epro2 hoặc Gerber, CPL, BOM</div>
+                <div class="drop-target-formats">Hỗ trợ EasyEDA Pro (.epro2, .epro nhiều board) hoặc Gerber (.zip / tệp rời), CPL và BOM (.xlsx, .csv)</div>
               </div>
 
               <div class="slot-grid">
+                <button type="button" class="slot-btn" id="slotEproInit">
+                  <div class="slot-label">EasyEDA Pro (.epro2)</div>
+                  <div class="slot-sub" id="slotEproInitSub">1 tệp duy nhất (.epro2 / .epro)</div>
+                </button>
                 <button type="button" class="slot-btn" id="slotGerberInit">
                   <div class="slot-label">Gerber và Drill</div>
                   <div class="slot-sub" id="slotGerberInitSub">Chưa chọn (.zip / .gtl...)</div>
@@ -394,7 +402,7 @@ function mountShell(): void {
     </div>
 
     <div class="hover-tooltip hidden" id="hoverTooltip"></div>
-    <div class="drag-banner hidden" id="dragBanner">Thả tệp Gerber (.zip / tệp rời), CPL hoặc BOM để nạp vào mạch 3D</div>
+    <div class="drag-banner hidden" id="dragBanner">Thả tệp EasyEDA Pro (.epro2 / .epro) hoặc Gerber (.zip / tệp rời), CPL, BOM để nạp vào mạch 3D</div>
     <div class="toast" id="toast"></div>
 
     <div class="modal-backdrop hidden" id="uploadModal">
@@ -407,11 +415,15 @@ function mountShell(): void {
         </div>
 
         <div class="drop-target" id="modalDropTarget">
-          <div class="drop-target-title">Kéo thả hoặc nhấn chọn tệp Gerber, CPL, BOM</div>
-          <div class="drop-target-formats">Nạp gộp nhiều tệp cùng lúc hoặc bổ sung từng tệp cho bo mạch hiện tại</div>
+          <div class="drop-target-title">Kéo thả hoặc nhấn chọn tệp .epro2 hoặc Gerber, CPL, BOM</div>
+          <div class="drop-target-formats">Hỗ trợ nạp 1 tệp EasyEDA Pro (.epro2 / .epro) hoặc gộp bộ Gerber, CPL, BOM</div>
         </div>
 
         <div class="slot-grid">
+          <button type="button" class="slot-btn" id="slotEproModal">
+            <div class="slot-label">EasyEDA Pro (.epro2)</div>
+            <div class="slot-sub" id="slotEproModalSub">Chưa nạp</div>
+          </button>
           <button type="button" class="slot-btn" id="slotGerberModal">
             <div class="slot-label">Gerber và Drill</div>
             <div class="slot-sub" id="slotGerberModalSub">Chưa nạp</div>
@@ -433,7 +445,8 @@ function mountShell(): void {
       </div>
     </div>
 
-    <input type="file" id="inputAuto" class="hidden-input" multiple accept=".zip,.xlsx,.xls,.csv,.tsv,.txt,.gbr,.gtl,.gbl,.gto,.gbo,.gts,.gbs,.gtp,.gbp,.gko,.gm1,.g1,.g2,.g3,.g4,.drl,.xln,.gdd,.gdl,.pho" />
+    <input type="file" id="inputAuto" class="hidden-input" multiple accept=".epro2,.epro,.zip,.xlsx,.xls,.csv,.tsv,.txt,.gbr,.gtl,.gbl,.gto,.gbo,.gts,.gbs,.gtp,.gbp,.gko,.gm1,.g1,.g2,.g3,.g4,.drl,.xln,.gdd,.gdl,.pho" />
+    <input type="file" id="inputEpro" class="hidden-input" accept=".epro2,.epro" />
     <input type="file" id="inputGerber" class="hidden-input" multiple accept=".zip,.gbr,.gtl,.gbl,.gto,.gbo,.gts,.gbs,.gtp,.gbp,.gko,.gm1,.g1,.g2,.g3,.g4,.drl,.xln,.gdd,.gdl,.pho,.txt" />
     <input type="file" id="inputCpl" class="hidden-input" accept=".xlsx,.xls,.csv,.tsv,.txt,.pos" />
     <input type="file" id="inputBom" class="hidden-input" accept=".xlsx,.xls,.csv,.tsv" />
@@ -564,6 +577,27 @@ function getFilteredGroups(): Array<{ group: BomGroup; matchedDesignators: strin
   return out;
 }
 
+function renderBoardSwitcher(): void {
+  const wrap = document.getElementById('boardSwitcher')!;
+  const sel = document.getElementById('boardSelect') as HTMLSelectElement;
+  const boards = state.rawUpload.sourceKind === 'epro' ? state.rawUpload.eproBoards : undefined;
+
+  if (!boards || boards.length <= 1) {
+    wrap.style.display = 'none';
+    sel.innerHTML = '';
+    return;
+  }
+
+  const activeIdx = state.rawUpload.activeBoardIndex ?? 0;
+  wrap.style.display = 'flex';
+  sel.innerHTML = boards
+    .map((b, idx) => {
+      const label = `${b.boardTitle || `Board ${idx + 1}`} (${b.components.length})`;
+      return `<option value="${idx}" ${idx === activeIdx ? 'selected' : ''}>${esc(label)}</option>`;
+    })
+    .join('');
+}
+
 function renderTopStats(): void {
   const proj = state.project;
   const divider = document.getElementById('projectDivider')!;
@@ -573,6 +607,8 @@ function renderTopStats(): void {
   const progEl = document.getElementById('statProgress')!;
   const barEl = document.getElementById('statProgressBar')!;
   const uploadBtn = document.getElementById('openUploadBtn')!;
+
+  renderBoardSwitcher();
 
   if (!proj) {
     divider.style.display = 'none';
@@ -586,7 +622,12 @@ function renderTopStats(): void {
   }
 
   divider.style.display = '';
-  nameEl.textContent = proj.name;
+  const hasMultiBoard =
+    state.rawUpload.sourceKind === 'epro' && (state.rawUpload.eproBoards?.length ?? 0) > 1;
+  nameEl.textContent =
+    !hasMultiBoard && proj.boardTitle && proj.boardTitle !== proj.name
+      ? `${proj.name} - ${proj.boardTitle}`
+      : proj.name;
   sizeEl.textContent = `${proj.width.toFixed(1)} x ${proj.height.toFixed(1)} mm`;
   layersEl.textContent = `${proj.copperLayerCount} lớp đồng`;
 
@@ -900,22 +941,42 @@ function renderTertiaryFilesInfo(): void {
 
   const s = proj.filesSummary;
   const recognizedGerbers = s.gerberFiles.filter((f) => f.role !== 'ignored').length;
-  filesBody.innerHTML = `
-    <div class="file-tag-list">
-      <div class="file-tag-row">
-        <span>Gerber và Drill</span>
-        <span class="mono">${recognizedGerbers} lớp</span>
+  if (s.eproFileName) {
+    const boardCount = state.rawUpload.eproBoards?.length ?? 1;
+    filesBody.innerHTML = `
+      <div class="file-tag-list">
+        <div class="file-tag-row">
+          <span>EasyEDA Pro</span>
+          <span class="mono">${esc(s.eproFileName)}</span>
+        </div>
+        <div class="file-tag-row">
+          <span>Bo mạch hiện tại</span>
+          <span class="mono">${esc(proj.boardTitle ?? proj.name)} (${boardCount} board)</span>
+        </div>
+        <div class="file-tag-row">
+          <span>Lớp tái dựng</span>
+          <span class="mono">${recognizedGerbers} lớp</span>
+        </div>
       </div>
-      <div class="file-tag-row">
-        <span>Tọa độ CPL</span>
-        <span class="mono">${esc(s.cplFileName ?? 'Chưa nạp')}</span>
+    `;
+  } else {
+    filesBody.innerHTML = `
+      <div class="file-tag-list">
+        <div class="file-tag-row">
+          <span>Gerber và Drill</span>
+          <span class="mono">${recognizedGerbers} lớp</span>
+        </div>
+        <div class="file-tag-row">
+          <span>Tọa độ CPL</span>
+          <span class="mono">${esc(s.cplFileName ?? 'Chưa nạp')}</span>
+        </div>
+        <div class="file-tag-row">
+          <span>Danh mục BOM</span>
+          <span class="mono">${esc(s.bomFileName ?? 'Chưa nạp')}</span>
+        </div>
       </div>
-      <div class="file-tag-row">
-        <span>Danh mục BOM</span>
-        <span class="mono">${esc(s.bomFileName ?? 'Chưa nạp')}</span>
-      </div>
-    </div>
-  `;
+    `;
+  }
 
   if (s.warnings.length > 0) {
     warnBody.innerHTML = `<div class="warning-list">${s.warnings.map((w) => `<div>${esc(w)}</div>`).join('')}</div>`;
@@ -926,6 +987,10 @@ function renderTertiaryFilesInfo(): void {
 
 function renderUploadSlots(): void {
   const raw = state.rawUpload;
+  const isEpro = raw.sourceKind === 'epro' && Boolean(raw.eproFileName);
+  const eproText = isEpro
+    ? `${raw.eproFileName} (${raw.eproBoards?.length ?? 0} board)`
+    : '1 tệp duy nhất (.epro2 / .epro)';
   const gerberText =
     raw.gerberSources.length > 0
       ? `${raw.gerberSources.length} tệp đã nạp`
@@ -934,9 +999,11 @@ function renderUploadSlots(): void {
   const bomText = raw.bomSource ? raw.bomSource.fileName : 'Tùy chọn (.xlsx / .csv)';
 
   const pairs: Array<[string, string, boolean]> = [
+    ['slotEproInit', eproText, isEpro],
     ['slotGerberInit', gerberText, raw.gerberSources.length > 0],
     ['slotCplInit', cplText, Boolean(raw.cplSource)],
     ['slotBomInit', bomText, Boolean(raw.bomSource)],
+    ['slotEproModal', eproText, isEpro],
     ['slotGerberModal', gerberText, raw.gerberSources.length > 0],
     ['slotCplModal', cplText, Boolean(raw.cplSource)],
     ['slotBomModal', bomText, Boolean(raw.bomSource)],
@@ -948,6 +1015,15 @@ function renderUploadSlots(): void {
     if (btn) btn.classList.toggle('loaded', loaded);
     if (sub) sub.textContent = text;
   }
+}
+
+function switchBoard(index: number): void {
+  const boards = state.rawUpload.eproBoards;
+  if (!boards || index < 0 || index >= boards.length) return;
+  state.rawUpload.activeBoardIndex = index;
+  const target = boards[index];
+  activateProject(target);
+  showToast(`Đã chuyển sang ${target.boardTitle ?? `Board ${index + 1}`} (${target.components.length} linh kiện)`);
 }
 
 function activateProject(project: PcbProject): void {
@@ -973,7 +1049,7 @@ function activateProject(project: PcbProject): void {
 
 async function handleFilesInput(
   fileList: FileList | File[],
-  slotHint: 'auto' | 'gerber' | 'cpl' | 'bom' = 'auto'
+  slotHint: 'auto' | 'epro' | 'gerber' | 'cpl' | 'bom' = 'auto'
 ): Promise<void> {
   const files = Array.from(fileList);
   if (files.length === 0) return;
@@ -986,6 +1062,21 @@ async function handleFilesInput(
     const { state: nextRaw, warnings } = await ingestUploadedFiles(files, baseState, slotHint);
     state.rawUpload = nextRaw;
     renderUploadSlots();
+
+    if (nextRaw.sourceKind === 'epro') {
+      const boards = nextRaw.eproBoards ?? [];
+      if (boards.length > 0) {
+        const active = boards[nextRaw.activeBoardIndex ?? 0];
+        activateProject(active);
+        const boardNote = boards.length > 1 ? ` (${boards.length} board)` : '';
+        showToast(
+          `Đã nạp ${active.boardTitle ?? active.name}${boardNote}: ${active.components.length} linh kiện`
+        );
+      } else {
+        showToast(warnings[0] ?? 'Không đọc được bo mạch PCB từ tệp .epro2');
+      }
+      return;
+    }
 
     if (nextRaw.gerberSources.length > 0 || nextRaw.cplSource) {
       const project = buildProjectFromRaw(nextRaw, warnings);
@@ -1053,8 +1144,16 @@ function wireEvents(): void {
     }
   });
 
+  // Multi-board Switcher (visible when .epro2 contains >= 2 boards)
+  const boardSelect = document.getElementById('boardSelect') as HTMLSelectElement;
+  boardSelect.addEventListener('change', () => {
+    const idx = Number(boardSelect.value);
+    if (Number.isInteger(idx)) switchBoard(idx);
+  });
+
   // Upload Inputs & Dropzones
   const inputAuto = document.getElementById('inputAuto') as HTMLInputElement;
+  const inputEpro = document.getElementById('inputEpro') as HTMLInputElement;
   const inputGerber = document.getElementById('inputGerber') as HTMLInputElement;
   const inputCpl = document.getElementById('inputCpl') as HTMLInputElement;
   const inputBom = document.getElementById('inputBom') as HTMLInputElement;
@@ -1062,6 +1161,10 @@ function wireEvents(): void {
   inputAuto.addEventListener('change', () => {
     if (inputAuto.files) handleFilesInput(inputAuto.files, 'auto');
     inputAuto.value = '';
+  });
+  inputEpro.addEventListener('change', () => {
+    if (inputEpro.files) handleFilesInput(inputEpro.files, 'epro');
+    inputEpro.value = '';
   });
   inputGerber.addEventListener('change', () => {
     if (inputGerber.files) handleFilesInput(inputGerber.files, 'gerber');
@@ -1078,9 +1181,11 @@ function wireEvents(): void {
 
   document.getElementById('initialDropTarget')!.addEventListener('click', () => inputAuto.click());
   document.getElementById('modalDropTarget')!.addEventListener('click', () => inputAuto.click());
+  document.getElementById('slotEproInit')!.addEventListener('click', () => inputEpro.click());
   document.getElementById('slotGerberInit')!.addEventListener('click', () => inputGerber.click());
   document.getElementById('slotCplInit')!.addEventListener('click', () => inputCpl.click());
   document.getElementById('slotBomInit')!.addEventListener('click', () => inputBom.click());
+  document.getElementById('slotEproModal')!.addEventListener('click', () => inputEpro.click());
   document.getElementById('slotGerberModal')!.addEventListener('click', () => inputGerber.click());
   document.getElementById('slotCplModal')!.addEventListener('click', () => inputCpl.click());
   document.getElementById('slotBomModal')!.addEventListener('click', () => inputBom.click());

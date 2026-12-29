@@ -20,4 +20,9 @@ dist-ssr
 *.gbp
 *.gko
 *.drl
+*.epro
+*.epro2
+*.eprj
+*.eprj2
+*.epru
 Screenshot *.png

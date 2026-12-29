@@ -5,6 +5,7 @@ import {
   parseBomFile,
   parseCplFile,
 } from './cplBomParser';
+import { parseEproArchive } from './eproParser';
 import {
   classifyGerberFile,
   extractBoardOutline,
@@ -24,16 +25,26 @@ import type {
 
 export interface RawUploadState {
   projectName: string;
+  sourceKind: 'gerber' | 'epro';
   gerberSources: Array<{ fileName: string; content: string }>;
   cplSource?: { fileName: string; buffer: ArrayBuffer };
   bomSource?: { fileName: string; buffer: ArrayBuffer };
+  eproFileName?: string;
+  eproBoards?: PcbProject[];
+  activeBoardIndex?: number;
 }
 
 export function createEmptyUploadState(): RawUploadState {
   return {
     projectName: 'PCB Project',
+    sourceKind: 'gerber',
     gerberSources: [],
   };
+}
+
+function isEproFile(name: string): boolean {
+  const l = name.toLowerCase();
+  return l.endsWith('.epro2') || l.endsWith('.epro');
 }
 
 function isArchiveFile(name: string): boolean {
@@ -55,13 +66,35 @@ function isLikelyTextTable(name: string, text: string): boolean {
 export async function ingestUploadedFiles(
   files: File[],
   prevState: RawUploadState,
-  slotHint?: 'auto' | 'gerber' | 'cpl' | 'bom'
+  slotHint?: 'auto' | 'epro' | 'gerber' | 'cpl' | 'bom'
 ): Promise<{ state: RawUploadState; warnings: string[] }> {
+  const eproFile =
+    slotHint === 'epro'
+      ? files[0]
+      : files.find((f) => isEproFile(f.name));
+
+  if (eproFile) {
+    const parsed = await parseEproArchive(eproFile, eproFile.name);
+    return {
+      state: {
+        projectName: parsed.projectName,
+        sourceKind: 'epro',
+        gerberSources: [],
+        eproFileName: eproFile.name,
+        eproBoards: parsed.boards,
+        activeBoardIndex: 0,
+      },
+      warnings: parsed.warnings,
+    };
+  }
+
+  const baseFromGerber = prevState.sourceKind === 'gerber';
   const state: RawUploadState = {
-    projectName: prevState.projectName,
-    gerberSources: [...prevState.gerberSources],
-    cplSource: prevState.cplSource,
-    bomSource: prevState.bomSource,
+    projectName: baseFromGerber ? prevState.projectName : 'PCB Project',
+    sourceKind: 'gerber',
+    gerberSources: baseFromGerber ? [...prevState.gerberSources] : [],
+    cplSource: baseFromGerber ? prevState.cplSource : undefined,
+    bomSource: baseFromGerber ? prevState.bomSource : undefined,
   };
   const warnings: string[] = [];
 

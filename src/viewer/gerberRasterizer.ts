@@ -245,9 +245,12 @@ function drawGerberOps(
       ctx.stroke();
     } else if (op.type === 'region') {
       ctx.beginPath();
+      let hasSubpath = false;
       for (const seg of op.segments) {
         if (seg.type === 'move') {
+          if (hasSubpath) ctx.closePath();
           ctx.moveTo(toPxX(seg.x, cfg), toPxY(seg.y, cfg));
+          hasSubpath = true;
         } else if (seg.type === 'line') {
           ctx.lineTo(toPxX(seg.x, cfg), toPxY(seg.y, cfg));
         } else if (seg.type === 'arc') {
@@ -261,8 +264,19 @@ function drawGerberOps(
           );
         }
       }
-      ctx.closePath();
-      ctx.fill();
+      if (hasSubpath) ctx.closePath();
+      ctx.fill(op.evenOdd ? 'evenodd' : 'nonzero');
+    } else if (op.type === 'text') {
+      const px = toPxX(op.x, cfg);
+      const py = toPxY(op.y, cfg);
+      const fontPx = Math.max(6, op.fontSize * cfg.scale);
+      ctx.translate(px, py);
+      ctx.rotate((-op.angle * Math.PI) / 180);
+      if (op.mirror) ctx.scale(-1, 1);
+      ctx.font = `600 ${fontPx.toFixed(1)}px "JetBrains Mono", Consolas, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(op.text, 0, 0);
     }
 
     ctx.restore();

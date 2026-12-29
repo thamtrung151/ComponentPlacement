@@ -280,7 +280,17 @@ export type GerberDrawOp =
       aperture: ApertureDef;
       polarity: 'D' | 'C';
     }
-  | { type: 'region'; segments: RegionSegment[]; polarity: 'D' | 'C' };
+  | { type: 'region'; segments: RegionSegment[]; polarity: 'D' | 'C'; evenOdd?: boolean }
+  | {
+      type: 'text';
+      x: number;
+      y: number;
+      text: string;
+      fontSize: number;
+      angle: number;
+      mirror: boolean;
+      polarity: 'D' | 'C';
+    };
 
 export interface ParsedGerberLayer {
   role: LayerRole;
@@ -403,11 +413,14 @@ export interface LoadedFilesSummary {
   gerberFiles: Array<{ fileName: string; role: LayerRole | 'ignored' }>;
   cplFileName?: string;
   bomFileName?: string;
+  eproFileName?: string;
   warnings: string[];
 }
 
 export interface PcbProject {
   name: string;
+  boardId?: string;
+  boardTitle?: string;
   signature: string;
   isSyntheticDemo: boolean;
   width: number;
