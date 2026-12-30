@@ -15,8 +15,6 @@
   --focus: #f59e0b;
   --focus-soft: rgba(245, 158, 11, 0.16);
   --danger: #e05a5a;
-  --top-altium: #ff1a1a;
-  --bot-altium: #1e64ff;
   --font-sans: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', Consolas, 'Courier New', monospace;
   --radius-sm: 4px;
@@ -492,7 +490,7 @@ button {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px 8px 12px;
+  padding: 4px 10px 12px;
 }
 
 .empty-list-note {
@@ -503,31 +501,32 @@ button {
 }
 
 .bom-group-row {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
-  margin-bottom: 6px;
+  border-bottom: 1px solid #1e1e1e;
+  border-radius: var(--radius-sm);
+  margin-bottom: 1px;
   overflow: hidden;
-  transition: border-color 120ms var(--ease);
+  transition: background 110ms var(--ease);
 }
 
 .bom-group-row.active-group {
-  border-color: var(--focus);
+  background: #171717;
+  border-bottom-color: var(--border);
 }
 
-.bom-group-row.done-group {
-  border-color: rgba(105, 199, 99, 0.42);
+.bom-group-row.done-group .bom-group-value {
+  color: var(--muted);
 }
 
 .bom-group-head {
   width: 100%;
   text-align: left;
-  padding: 8px 10px;
+  padding: 7px 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   background: transparent;
+  border-radius: var(--radius-sm);
   transition: background 110ms var(--ease);
 }
 
@@ -538,43 +537,35 @@ button {
 .bom-group-main {
   min-width: 0;
   flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
 
 .bom-group-value {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.bom-group-sub {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 2px;
+.bom-group-size {
   font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.bom-count-badge {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
-  color: var(--text);
-  border: 1px solid var(--border);
   flex-shrink: 0;
 }
 
-.bom-count-badge.complete {
-  background: var(--accent-soft);
-  border-color: var(--accent);
+.bom-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.bom-count.complete {
   color: var(--accent);
 }
 
@@ -582,26 +573,22 @@ button {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 0 10px 9px;
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
-  background: #0d0d0d;
+  padding: 4px 6px 8px;
 }
 
 .des-chip {
-  height: 24px;
+  height: 23px;
   padding: 0 7px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: var(--panel-2);
+  background: var(--bg);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  transition: all 100ms var(--ease);
+  transition: background 100ms var(--ease), border-color 100ms var(--ease), color 100ms var(--ease);
 }
 
 .des-chip:hover {
@@ -616,7 +603,7 @@ button {
 }
 
 .des-chip.soldered {
-  border-color: rgba(105, 199, 99, 0.5);
+  border-color: rgba(105, 199, 99, 0.45);
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -625,30 +612,15 @@ button {
   border-color: var(--focus);
 }
 
-.side-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.side-dot.top {
-  background: var(--top-altium);
-}
-
-.side-dot.bot {
-  background: var(--bot-altium);
-}
-
 /* Flat Component Row */
 .comp-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 6px 6px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
-  margin-bottom: 2px;
+  margin-bottom: 1px;
   cursor: pointer;
   transition: background 100ms var(--ease), border-color 100ms var(--ease);
 }
@@ -668,8 +640,8 @@ button {
 }
 
 .solder-check {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
   border-radius: 3px;
   border: 1px solid var(--border-strong);
   background: var(--bg);
@@ -678,7 +650,7 @@ button {
   justify-content: center;
   color: var(--accent-ink);
   flex-shrink: 0;
-  transition: all 100ms var(--ease);
+  transition: background 100ms var(--ease), border-color 100ms var(--ease);
 }
 
 .solder-check:hover {
@@ -695,17 +667,15 @@ button {
   font-size: 12px;
   font-weight: 600;
   color: var(--text);
-  min-width: 44px;
-}
-
-.comp-row-info {
-  min-width: 0;
-  flex: 1;
+  min-width: 40px;
+  flex-shrink: 0;
 }
 
 .comp-row-val {
   font-size: 12px;
   color: var(--text);
+  flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -715,21 +685,6 @@ button {
   font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.side-pill {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 5px;
-  border-radius: 3px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -752,13 +707,13 @@ button {
   position: fixed;
   z-index: 40;
   pointer-events: none;
-  background: rgba(14, 14, 14, 0.96);
-  border: 1px solid var(--border-strong);
+  background: rgba(14, 14, 14, 0.94);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 5px 10px;
+  padding: 4px 9px;
   display: flex;
-  align-items: center;
-  gap: 7px;
+  align-items: baseline;
+  gap: 8px;
   font-size: 12px;
   white-space: nowrap;
 }
@@ -768,21 +723,17 @@ button {
 }
 
 .tooltip-des {
-  font-weight: 700;
-}
-
-.tooltip-size {
-  font-size: 11px;
-  color: var(--muted);
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--panel-2);
-  border: 1px solid var(--border);
+  font-weight: 600;
 }
 
 .tooltip-val {
   color: var(--text);
   font-weight: 500;
+}
+
+.tooltip-size {
+  font-size: 11px;
+  color: var(--muted);
 }
 
 /* Bottom-Left Selected Component Soldering HUD */
@@ -792,12 +743,12 @@ button {
   bottom: 14px;
   z-index: 20;
   background: rgba(18, 18, 18, 0.94);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 10px 14px;
+  padding: 6px 10px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   max-width: calc(100% - 28px);
 }
 
@@ -808,67 +759,50 @@ button {
 .hud-primary {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .hud-des {
   font-family: var(--font-mono);
-  font-size: 28px;
+  font-size: 15px;
   font-weight: 700;
   line-height: 1;
   color: var(--focus);
+  flex-shrink: 0;
 }
 
 .hud-des.is-soldered {
   color: var(--accent);
 }
 
-.hud-val-col {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.hud-val-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.hud-size-pill {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text);
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--panel-2);
-  border: 1px solid var(--border-strong);
-}
-
 .hud-val {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
 }
 
-.hud-sub {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.hud-size {
   font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .hud-divider {
   width: 1px;
-  height: 30px;
+  height: 20px;
   background: var(--border);
 }
 
 .hud-controls {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 /* Initial Empty Dropzone Overlay */
@@ -1075,17 +1009,16 @@ button {
 
 .inspector-hero {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  gap: 3px;
   margin-bottom: 10px;
 }
 
 .inspector-des {
   font-family: var(--font-mono);
-  font-size: 28px;
+  font-size: 20px;
   font-weight: 700;
-  line-height: 1.05;
+  line-height: 1.1;
   color: var(--focus);
 }
 
@@ -1093,12 +1026,23 @@ button {
   color: var(--accent);
 }
 
+.inspector-val-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .inspector-val {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
-  margin-top: 3px;
   word-break: break-word;
+}
+
+.inspector-size {
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .inspector-actions {
@@ -1156,11 +1100,7 @@ button {
   background: var(--panel-2);
 }
 
-/* Right Dock: 3D Controls & Altium Layer Manager */
-.control-row {
-  margin-bottom: 10px;
-}
-
+/* Right Dock: 3D Display Controls */
 .control-label-line {
   display: flex;
   align-items: center;
@@ -1173,13 +1113,6 @@ button {
   color: var(--muted);
 }
 
-.range-input {
-  width: 100%;
-  accent-color: var(--accent);
-  cursor: pointer;
-  margin: 0;
-}
-
 .mask-swatches {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1187,18 +1120,8 @@ button {
   margin-bottom: 10px;
 }
 
-.mouse-guide {
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
 .swatch-btn {
-  height: 28px;
+  height: 26px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg);
@@ -1217,8 +1140,8 @@ button {
 }
 
 .swatch-dot {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border-radius: 2px;
   border: 1px solid rgba(255, 255, 255, 0.25);
 }
@@ -1226,19 +1149,15 @@ button {
 .toggle-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  margin-bottom: 10px;
+  gap: 6px 10px;
 }
 
 .toggle-check {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 7px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg);
-  font-size: 11px;
+  padding: 2px 0;
+  font-size: 12px;
   color: var(--text);
   cursor: pointer;
   user-select: none;
@@ -1248,104 +1167,6 @@ button {
   accent-color: var(--accent);
   margin: 0;
   cursor: pointer;
-}
-
-.layer-presets {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 8px;
-}
-
-.layer-presets .pill-btn {
-  flex: 1;
-  text-align: center;
-  padding: 0 4px;
-}
-
-.layer-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.layer-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 7px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  cursor: pointer;
-  user-select: none;
-  transition: background 100ms var(--ease);
-}
-
-.layer-row:hover {
-  background: var(--panel-2);
-}
-
-.layer-row.off {
-  opacity: 0.45;
-}
-
-.layer-swatch {
-  width: 11px;
-  height: 11px;
-  border-radius: 2px;
-  flex-shrink: 0;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-}
-
-.layer-code {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text);
-  width: 34px;
-  flex-shrink: 0;
-}
-
-.layer-name {
-  font-size: 12px;
-  color: var(--muted);
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.layer-state {
-  width: 28px;
-  height: 16px;
-  border-radius: 999px;
-  background: var(--bg);
-  border: 1px solid var(--border-strong);
-  position: relative;
-  flex-shrink: 0;
-  transition: background 120ms var(--ease), border-color 120ms var(--ease);
-}
-
-.layer-state::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--muted);
-  transition: transform 120ms var(--ease), background 120ms var(--ease);
-}
-
-.layer-row:not(.off) .layer-state {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-}
-
-.layer-row:not(.off) .layer-state::after {
-  transform: translateX(12px);
-  background: var(--accent);
 }
 
 /* Tier 3 Collapsible Details */

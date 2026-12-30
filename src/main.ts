@@ -155,15 +155,13 @@ function mountShell(): void {
 
         <div class="health-strip" id="healthStrip" aria-label="Thông số bo mạch">
           <div class="health-item">
-            <span class="health-label">Kích thước</span>
             <span class="health-value mono" id="statSize">-</span>
           </div>
           <div class="health-item">
-            <span class="health-label">Cấu trúc</span>
             <span class="health-value tabular" id="statLayers">-</span>
           </div>
           <div class="health-item">
-            <span class="health-label">Tiến độ hàn</span>
+            <span class="health-label">Đã hàn</span>
             <div class="health-progress-wrap">
               <span class="health-value mono" id="statProgress">0 / 0</span>
               <div class="progress-track"><div class="progress-fill" id="statProgressBar"></div></div>
@@ -188,7 +186,7 @@ function mountShell(): void {
         <aside class="dock dock-left" aria-label="Danh sách linh kiện và BOM">
           <div class="dock-section" style="padding-bottom: 10px;">
             <div class="section-header" style="margin-bottom: 8px;">
-              <h2 class="section-title">Danh sách linh kiện</h2>
+              <h2 class="section-title">Linh kiện</h2>
               <div class="segmented">
                 <button type="button" class="seg-btn active" id="viewBomBtn">Nhóm BOM</button>
                 <button type="button" class="seg-btn" id="viewFlatBtn">Từng mã</button>
@@ -201,7 +199,7 @@ function mountShell(): void {
                 type="search"
                 id="searchInput"
                 class="search-input"
-                placeholder="Tìm mã, giá trị, kích thước, LCSC"
+                placeholder="Tìm mã, giá trị, size, LCSC"
                 autocomplete="off"
               />
             </div>
@@ -229,16 +227,8 @@ function mountShell(): void {
           <div class="solder-hud hidden" id="solderHud">
             <div class="hud-primary">
               <span class="hud-des" id="hudDes">U1</span>
-              <div class="hud-val-col">
-                <div class="hud-val-line">
-                  <span class="hud-size-pill mono" id="hudSize">0402</span>
-                  <span class="hud-val" id="hudVal">100nF</span>
-                </div>
-                <div class="hud-sub">
-                  <span id="hudSide">Mặt trên</span>
-                  <span class="mono" id="hudRot">0°</span>
-                </div>
-              </div>
+              <span class="hud-val" id="hudVal">100nF</span>
+              <span class="hud-size mono" id="hudSize">0402</span>
             </div>
             <div class="hud-divider"></div>
             <div class="hud-controls">
@@ -248,13 +238,9 @@ function mountShell(): void {
               <button type="button" class="btn btn-icon" id="hudNextBtn" title="Linh kiện tiếp theo (N)">
                 ${iconChevronRight()}
               </button>
-              <button type="button" class="btn btn-primary" id="hudSolderBtn" title="Phím cách (Space)">
+              <button type="button" class="btn btn-primary btn-sm" id="hudSolderBtn" title="Phím cách (Space)">
                 ${iconCheck()}
                 <span id="hudSolderText">Đánh dấu đã hàn</span>
-              </button>
-              <button type="button" class="btn btn-sm" id="hudFlipBtn" title="Lật mặt mạch khớp linh kiện (F)">
-                ${iconFlip()}
-                <span>Lật mặt</span>
               </button>
             </div>
           </div>
@@ -365,12 +351,6 @@ function mountShell(): void {
                 <span>Ẩn đã hàn</span>
               </label>
             </div>
-
-            <div class="mouse-guide">
-              <div>Chuột trái: xoay tự do 360° không khóa mặt</div>
-              <div>Chuột phải hoặc Shift + kéo: dịch chuyển mạch</div>
-              <div>Cuộn chuột: phóng to / thu nhỏ</div>
-            </div>
           </div>
 
           <div class="dock-section">
@@ -383,6 +363,9 @@ function mountShell(): void {
                 <div id="loadedFilesBody"></div>
                 <div id="warningsBody"></div>
                 <div class="shortcut-grid">
+                  <span class="kbd">Kéo trái</span><span>Xoay tự do 360°</span>
+                  <span class="kbd">Kéo phải</span><span>Dịch chuyển bo mạch</span>
+                  <span class="kbd">Cuộn</span><span>Phóng to / thu nhỏ</span>
                   <span class="kbd">Space</span><span>Đánh dấu đã hàn / chưa hàn</span>
                   <span class="kbd">N / P</span><span>Chuyển linh kiện kế tiếp / trước</span>
                   <span class="kbd">F</span><span>Lật mặt Top / Bottom</span>
@@ -708,28 +691,22 @@ function renderComponentList(): void {
                   ]
                     .filter(Boolean)
                     .join(' ');
-                  const dotCls = comp.side === 'T' ? 'top' : 'bot';
-                  return `<button type="button" class="${cls}" data-des="${esc(des)}" title="${esc(des)} ${esc(pkgSize)} ${esc(comp.value)} (${comp.side === 'T' ? 'Mặt trên' : 'Mặt dưới'})">
-                    <span class="side-dot ${dotCls}"></span>
-                    <span>${esc(des)}</span>
-                  </button>`;
+                  return `<button type="button" class="${cls}" data-des="${esc(des)}" title="${esc(des)} ${esc(comp.value)} ${esc(pkgSize)}">${esc(des)}</button>`;
                 })
                 .join('')}
             </div>`
           : '';
 
-        const subParts = [esc(pkgSize)];
-        if (group.supplierPart) subParts.push(esc(group.supplierPart));
+        const showSize =
+          Boolean(pkgSize) && pkgSize.trim().toLowerCase() !== group.value.trim().toLowerCase();
 
         htmlParts.push(`<div class="bom-group-row ${isActive ? 'active-group' : ''} ${isComplete ? 'done-group' : ''}" data-group="${esc(group.key)}">
-          <button type="button" class="bom-group-head" data-group-toggle="${esc(group.key)}">
+          <button type="button" class="bom-group-head" data-group-toggle="${esc(group.key)}" title="${esc(group.value)}${showSize ? ` ${esc(pkgSize)}` : ''}">
             <div class="bom-group-main">
-              <div class="bom-group-value">${esc(group.value)}</div>
-              <div class="bom-group-sub">
-                <span>${subParts.join(' - ')}</span>
-              </div>
+              <span class="bom-group-value">${esc(group.value)}</span>
+              ${showSize ? `<span class="bom-group-size mono">${esc(pkgSize)}</span>` : ''}
             </div>
-            <span class="bom-count-badge mono ${isComplete ? 'complete' : ''}">${doneCount}/${total}</span>
+            <span class="bom-count mono ${isComplete ? 'complete' : ''}">${doneCount}/${total}</span>
           </button>
           ${chipsHtml}
         </div>`);
@@ -767,18 +744,15 @@ function renderComponentList(): void {
         const isSel = state.selectedDesignator === c.designator;
         const isSol = state.solderedSet.has(c.designator);
         const pkgSize = formatCompactPackageSize(c, sceneCtrl?.getPadMetrics(c.designator));
-        htmlParts.push(`<div class="comp-row ${isSel ? 'selected' : ''} ${isSol ? 'soldered' : ''}" data-row-des="${esc(c.designator)}">
+        const showSize =
+          Boolean(pkgSize) && pkgSize.trim().toLowerCase() !== c.value.trim().toLowerCase();
+        htmlParts.push(`<div class="comp-row ${isSel ? 'selected' : ''} ${isSol ? 'soldered' : ''}" data-row-des="${esc(c.designator)}" title="${esc(c.designator)} ${esc(c.value)}${showSize ? ` ${esc(pkgSize)}` : ''}">
           <button type="button" class="solder-check ${isSol ? 'checked' : ''}" data-toggle-solder="${esc(c.designator)}" aria-label="Đánh dấu đã hàn ${esc(c.designator)}">
             ${isSol ? iconCheck() : ''}
           </button>
           <span class="comp-row-des">${esc(c.designator)}</span>
-          <div class="comp-row-info">
-            <div class="comp-row-val">${esc(c.value)}</div>
-            <div class="comp-row-fp mono">${esc(pkgSize)}</div>
-          </div>
-          <span class="side-pill">
-            <span class="side-dot ${c.side === 'T' ? 'top' : 'bot'}"></span>${c.side}
-          </span>
+          <span class="comp-row-val">${esc(c.value)}</span>
+          ${showSize ? `<span class="comp-row-fp mono">${esc(pkgSize)}</span>` : ''}
         </div>`);
       }
     }
@@ -813,7 +787,7 @@ function renderInspector(): void {
     },
     {
       key: 'Mặt lắp',
-      val: comp.side === 'T' ? 'Mặt trên (Top - T)' : 'Mặt dưới (Bottom - B)',
+      val: comp.side === 'T' ? 'Mặt trên' : 'Mặt dưới',
     },
     { key: 'Góc xoay', val: `${comp.rotation.toFixed(0)}°`, mono: true },
     { key: 'Tọa độ tâm', val: `${comp.x.toFixed(3)}, ${comp.y.toFixed(3)} mm`, mono: true },
@@ -842,14 +816,11 @@ function renderInspector(): void {
 
   body.innerHTML = `
     <div class="inspector-hero">
-      <div style="min-width:0;">
-        <div class="inspector-des ${isSol ? 'is-soldered' : ''}">${esc(comp.designator)}</div>
-        <div class="inspector-val">${esc(comp.value)}</div>
+      <div class="inspector-des ${isSol ? 'is-soldered' : ''}">${esc(comp.designator)}</div>
+      <div class="inspector-val-line">
+        <span class="inspector-val">${esc(comp.value)}</span>
+        <span class="inspector-size mono">${esc(pkgSize)}</span>
       </div>
-      <span class="side-pill" style="padding:3px 7px; font-size:11px;">
-        <span class="side-dot ${comp.side === 'T' ? 'top' : 'bot'}"></span>
-        ${comp.side === 'T' ? 'Top' : 'Bot'}
-      </span>
     </div>
 
     <div class="inspector-actions">
@@ -917,14 +888,16 @@ function renderSolderHud(): void {
   desEl.textContent = comp.designator;
   desEl.classList.toggle('is-soldered', isSol);
 
-  document.getElementById('hudSize')!.textContent = pkgSize;
+  const showSize =
+    Boolean(pkgSize) && pkgSize.trim().toLowerCase() !== comp.value.trim().toLowerCase();
   document.getElementById('hudVal')!.textContent = comp.value;
-  document.getElementById('hudSide')!.textContent = comp.side === 'T' ? 'Mặt trên (T)' : 'Mặt dưới (B)';
-  document.getElementById('hudRot')!.textContent = `${comp.rotation.toFixed(0)}°`;
+  const hudSizeEl = document.getElementById('hudSize')!;
+  hudSizeEl.textContent = showSize ? pkgSize : '';
+  hudSizeEl.style.display = showSize ? '' : 'none';
 
   const solderBtn = document.getElementById('hudSolderBtn')!;
   const solderTxt = document.getElementById('hudSolderText')!;
-  solderBtn.className = `btn ${isSol ? 'btn-soldered' : 'btn-primary'}`;
+  solderBtn.className = `btn btn-sm ${isSol ? 'btn-soldered' : 'btn-primary'}`;
   solderTxt.textContent = isSol ? 'Đã hàn' : 'Đánh dấu đã hàn';
 }
 
@@ -1120,13 +1093,14 @@ function wireEvents(): void {
       }
       const isSol = state.solderedSet.has(des);
       const pkgSize = formatCompactPackageSize(comp, sceneCtrl?.getPadMetrics(comp.designator));
+      const showSize =
+        Boolean(pkgSize) && pkgSize.trim().toLowerCase() !== comp.value.trim().toLowerCase();
       tooltip.innerHTML = `
         <span class="mono tooltip-des" style="color:${isSol ? 'var(--accent)' : 'var(--focus)'}">${esc(comp.designator)}</span>
-        <span class="mono tooltip-size">${esc(pkgSize)}</span>
         <span class="tooltip-val">${esc(comp.value)}</span>
-        <span class="side-pill"><span class="side-dot ${comp.side === 'T' ? 'top' : 'bot'}"></span>${comp.side}</span>
+        ${showSize ? `<span class="mono tooltip-size">${esc(pkgSize)}</span>` : ''}
       `;
-      tooltip.style.left = `${Math.min(window.innerWidth - 280, pos.x + 14)}px`;
+      tooltip.style.left = `${Math.min(window.innerWidth - 260, pos.x + 14)}px`;
       tooltip.style.top = `${Math.max(54, pos.y - 36)}px`;
       tooltip.classList.remove('hidden');
     },
@@ -1342,12 +1316,6 @@ function wireEvents(): void {
   });
   document.getElementById('hudPrevBtn')!.addEventListener('click', () => stepSelection(-1));
   document.getElementById('hudNextBtn')!.addEventListener('click', () => stepSelection(1));
-  document.getElementById('hudFlipBtn')!.addEventListener('click', () => {
-    const comp = getComponentByDesignator(state.selectedDesignator);
-    if (comp) {
-      sceneCtrl?.setCameraPreset(comp.side === 'T' ? 'top' : 'bottom');
-    }
-  });
 
   // Right Dock Display Controls
   document.getElementById('maskSwatches')!.addEventListener('click', (e) => {

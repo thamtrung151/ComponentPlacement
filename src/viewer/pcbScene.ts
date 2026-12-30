@@ -84,6 +84,7 @@ export class PcbSceneController {
   private maskColor: SolderMaskColor = 'green';
   private showSilkscreen = true;
   private hoveredDesignator: string | null = null;
+  private lastCamFrontSide: 'T' | 'B' = 'T';
 
   private selectionState: ViewerSelectionState = {
     selectedDesignator: null,
@@ -287,6 +288,21 @@ export class PcbSceneController {
   private syncCameraTransform(): void {
     this.camera.position.copy(this.target).add(this.offset);
     this.camera.lookAt(this.target);
+
+    const camSide: 'T' | 'B' = this.camera.position.z >= 0 ? 'T' : 'B';
+    if (camSide !== this.lastCamFrontSide) {
+      this.lastCamFrontSide = camSide;
+      if (this.hoveredDesignator) {
+        const hoveredEntry = this.componentEntries.get(this.hoveredDesignator);
+        if (hoveredEntry && hoveredEntry.item.side !== camSide) {
+          this.hoveredDesignator = null;
+          this.callbacks.onHoverComponent(null, null);
+          this.applySelectionVisuals();
+          return;
+        }
+      }
+      this.updateCameraFacingOverlays();
+    }
   }
 
   /**
@@ -487,6 +503,23 @@ export class PcbSceneController {
     );
   }
 
+  private isPointInsideBoardOuter(xMm: number, yMm: number): boolean {
+    const poly = this.project?.outline.outerLoop;
+    if (!poly || poly.length < 3) return false;
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0];
+      const yi = poly[i][1];
+      const xj = poly[j][0];
+      const yj = poly[j][1];
+      const intersect =
+        yi > yMm !== yj > yMm &&
+        xMm < ((xj - xi) * (yMm - yi)) / (yj - yi || 1e-12) + xi;
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
   private pickComponent(clientX: number, clientY: number): string | null {
     if (this.hitMeshes.length === 0) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -494,6 +527,16 @@ export class PcbSceneController {
     const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
 
     this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+
+    // Compute closest intersection with the opaque FR4 PCB substrate to block picking through the board
+    let boardDist = Infinity;
+    if (this.substrateMesh) {
+      const boardHits = this.raycaster.intersectObject(this.substrateMesh, false);
+      if (boardHits.length > 0) {
+        boardDist = boardHits[0].distance;
+      }
+    }
+
     const activeTargets = this.hitMeshes.filter((m) => {
       const des = m.userData.designator as string;
       const entry = this.componentEntries.get(des);
@@ -501,7 +544,41 @@ export class PcbSceneController {
     });
     const hits = this.raycaster.intersectObjects(activeTargets, false);
     if (hits.length === 0) return null;
-    return (hits[0].object.userData.designator as string) ?? null;
+
+    const halfT = (this.project?.thickness ?? 1.6) * 0.5;
+    const camZ = this.camera.position.z;
+    const ray = this.raycaster.ray;
+
+    for (const hit of hits) {
+      // Reject any component behind the solid PCB substrate
+      if (hit.distance > boardDist + 0.02) {
+        break;
+      }
+
+      const des = hit.object.userData.designator as string | undefined;
+      if (!des) continue;
+      const entry = this.componentEntries.get(des);
+      if (!entry) continue;
+
+      // Prevent back-side components from being picked through interior NPTH mounting holes
+      const isOppositeFace =
+        (entry.item.side === 'B' && camZ > halfT) ||
+        (entry.item.side === 'T' && camZ < -halfT);
+      if (isOppositeFace && Math.abs(ray.direction.z) > 1e-4) {
+        const tPlane = -ray.origin.z / ray.direction.z;
+        if (tPlane > 0 && tPlane < hit.distance) {
+          const px = ray.origin.x + ray.direction.x * tPlane + this.centerX;
+          const py = ray.origin.y + ray.direction.y * tPlane + this.centerY;
+          if (this.isPointInsideBoardOuter(px, py)) {
+            continue;
+          }
+        }
+      }
+
+      return des;
+    }
+
+    return null;
   }
 
   private handleResize(): void {
@@ -598,6 +675,14 @@ export class PcbSceneController {
         shape.lineTo(outer[i][0] - this.centerX, outer[i][1] - this.centerY);
       }
       shape.closePath();
+    } else {
+      const hw = Math.max(0.5, project.width * 0.5);
+      const hh = Math.max(0.5, project.height * 0.5);
+      shape.moveTo(-hw, -hh);
+      shape.lineTo(hw, -hh);
+      shape.lineTo(hw, hh);
+      shape.lineTo(-hw, hh);
+      shape.closePath();
     }
 
     for (const cut of project.outline.cutouts) {
@@ -631,6 +716,8 @@ export class PcbSceneController {
       color: 0x949b60, // Natural FR4 fiberglass core edge
       roughness: 0.66,
       metalness: 0.02,
+      side: THREE.DoubleSide,
+      shadowSide: THREE.FrontSide,
     });
 
     this.substrateMesh = new THREE.Mesh(geo, mat);
@@ -800,6 +887,11 @@ export class PcbSceneController {
       this.pin1MarkerGroup.visible = false;
       return;
     }
+    const camSide: 'T' | 'B' = this.camera.position.z >= 0 ? 'T' : 'B';
+    if (entry.item.side !== camSide) {
+      this.pin1MarkerGroup.visible = false;
+      return;
+    }
     const item = entry.item;
     if (item.pad1X === undefined || item.pad1Y === undefined) {
       this.pin1MarkerGroup.visible = false;
@@ -813,6 +905,26 @@ export class PcbSceneController {
       zSurf + zOffset
     );
     this.pin1MarkerGroup.visible = true;
+  }
+
+  /** Hides depthTest-disabled overlays (label sprites & Pin 1 marker) on the face turned away from camera. */
+  private updateCameraFacingOverlays(): void {
+    const st = this.selectionState;
+    const camSide: 'T' | 'B' = this.camera.position.z >= 0 ? 'T' : 'B';
+
+    for (const [des, entry] of this.componentEntries.entries()) {
+      if (!entry.pivot.visible) {
+        entry.built.labelSprite.visible = false;
+        continue;
+      }
+      const isSelected = st.selectedDesignator === des;
+      const isGroupHighlighted = st.highlightedGroupDesignators.has(des);
+      const isHovered = this.hoveredDesignator === des;
+      const wantsLabel = st.showLabels || isSelected || isHovered || isGroupHighlighted;
+      entry.built.labelSprite.visible = wantsLabel && entry.item.side === camSide;
+    }
+
+    this.updatePin1MarkerPosition();
   }
 
   public setSolderMaskColor(color: SolderMaskColor): void {
@@ -838,6 +950,8 @@ export class PcbSceneController {
 
   private applySelectionVisuals(): void {
     const st = this.selectionState;
+    const camSide: 'T' | 'B' = this.camera.position.z >= 0 ? 'T' : 'B';
+    this.lastCamFrontSide = camSide;
     this.componentsGroup.visible = st.showComponents;
 
     for (const [des, entry] of this.componentEntries.entries()) {
@@ -901,7 +1015,8 @@ export class PcbSceneController {
       });
 
       entry.built.labelSprite.visible =
-        st.showLabels || isSelected || isHovered || isGroupHighlighted;
+        (st.showLabels || isSelected || isHovered || isGroupHighlighted) &&
+        entry.item.side === camSide;
     }
 
     this.updatePin1MarkerPosition();
